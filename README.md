@@ -112,6 +112,10 @@ Bog‘lanishlar Firebase `telegramStaff` kolleksiyasida saqlanadi; Firebase bo�
 Telegram kontakt va webhook talablari: https://core.telegram.org/bots/api#keyboardbutton va https://core.telegram.org/bots/api#setwebhook.
 
 ## CRM va Meta Lead Ads
+CRM voronkasi kartochkani bosib tahrirlanadi. Mas’ul xodim CRM ruxsatiga ega platforma foydalanuvchilari ro‘yxatidan tanlanadi. Qayta bog‘lanish sanasi kalendar orqali belgilanadi; bajarilgan vazifani belgilang yoki keyingi sanaga ko‘chiring. Sana filtri tanlangan kunning lidlarini ko‘rsatadi.
+
+Eslatmalar mavjud `/api/cron/deadlines` orqali har kuni 04:00 UTC (09:00 Asia/Tashkent) yuboriladi. Hostingda cron va Telegram bot ishlashi, xodim botga telefon raqami orqali bog‘langan bo‘lishi kerak. 09:00 dan keyin bugunga qo‘yilgan vazifa keyingi cron tekshiruvida yuboriladi. Muddati o‘tgan bajarilmagan vazifalar ham olinadi; sotuv/rad etilgan lidlar olinmaydi. Har bir sana/mas’ul/vazifa versiyasi uchun yuborish belgisi `crm_reminders`da saqlanadi; Telegram xatosida keyingi cron qayta urinadi. Jarayon Telegram yuborish paytida uzilsa, holatni operator tekshirishi kerak. CRM oynasida xodimning bugungi va kechikkan vazifalari soni ham ko‘rsatiladi.
+
 Superadmin CRM → Kanallar oynasida Meta kanalini sozlashi mumkin. Sozlamalar `crm_private/meta` hujjatida AES-256-GCM bilan shifrlanadi. Hostingdagi JWT_SECRET barqaror bo‘lishi kerak; uni o‘zgartirishdan oldin kanal kalitlarini qayta kiritishga tayyorlang. Firestore mijoz qoidalari `crm_private` uchun o‘qish va yozishni taqiqlashi kerak; server Admin SDK orqali ishlaydi. Bo‘sh maxfiy maydon oldingi qiymatni saqlaydi. “Sahifani leadgen kanaliga ulash” Meta Page obunasini yaratadi; Meta ilovasidagi Webhooks callback sozlamasi alohida bajariladi. Kanal sozlamasi saqlanishi haqiqiy lid kelgani degani emas — test lid bilan tekshiring.
 
 CRM bo‘limiga kirish uchun foydalanuvchiga `crm` ruxsatini bering. Superadmin avtomatik kiradi. Lidlar Firestore `crm_leads` kolleksiyasida saqlanadi; moliya bilan aralashmaydi. Ro‘yxat eng so‘nggi 500 lidni ko‘rsatadi.

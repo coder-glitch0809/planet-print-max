@@ -980,7 +980,19 @@ function createTelegramStaff({ app, authRequired, superAdminRequired, telegramAp
     } catch (error) { res.status(502).json({ error: error.message || "Hisobot yuborilmadi." }); }
   });
 
-  return { deliver, notifyChanges, finance, storageChat, ensureWebhook, sendDeadlineReminders, ensureDeadlineReminders,
+  async function crmEmployees() {
+    const ctx = await context();
+    return ctx.users.filter(u => u.role !== 'client' && (u.role === 'super_admin' || accountPermissions(u).includes('crm')))
+      .map(u => ({ id: u.id, name: u.username, telegramConnected: ctx.live.some(b => b.accountId === u.id) }));
+  }
+  async function sendCRMReminder(ownerId, text) {
+    const ctx = await context();
+    const user = ctx.users.find(u => u.id === ownerId && u.role !== 'client' && (u.role === 'super_admin' || accountPermissions(u).includes('crm')));
+    const link = user && ctx.live.find(b => b.accountId === user.id);
+    if (!link) throw Error('Masul xodim Telegramga ulanmagan');
+    await sendText(link.chatId, h(text));
+  }
+  return { crmEmployees, sendCRMReminder, deliver, notifyChanges, finance, storageChat, ensureWebhook, sendDeadlineReminders, ensureDeadlineReminders,
     sendWeeklyReport, ensureWeeklyReport, deadlineProjects, escape: h, money };
 }
 

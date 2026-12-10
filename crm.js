@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-module.exports = function registerCRM(app, { authRequired, canAccess, getDb, memoryAllowed, encryptionSecret }) {
+module.exports = function registerCRM(app, { authRequired, canAccess, getDb, memoryAllowed, encryptionSecret, getEmployees = async () => [], sendReminder }) {
   const memory = new Map();
   const statuses = ['Yangi', 'Bog‘lanildi', 'Taklif yuborildi', 'Sotuv', 'Rad etildi'];
   const context = new (require('async_hooks').AsyncLocalStorage)();
@@ -48,6 +48,28 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     res.json({ ok: true });
   }));
   const collection = () => { const db = getDb(); if (!db && !memoryAllowed) throw Error('Database unavailable'); return db?.collection('crm_leads'); };
+  const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year:'numeric',month:'2-digit',day:'2-digit' }).format(new Date());
+  const claims = new Set();
+  async function sendReminders() {
+    const col = collection(), day = today();
+    const leads = col ? (await col.where('followUpDate', '<=', day).get()).docs.map(d => ({...d.data(),id:d.id})) : [...memory.values()];
+    let sent = 0, failed = 0;
+    for (const lead of leads) {
+      if (!lead.followUpDate || lead.followUpDate > day || !lead.ownerId || lead.followUpDone || ['Sotuv','Rad etildi'].includes(lead.status)) continue;
+      const key = crypto.createHash('sha256').update([lead.id,lead.ownerId,lead.followUpDate,lead.followUpVersion || ''].join('|')).digest('hex');
+      const ref = getDb()?.collection('crm_reminders').doc(key);
+      try {
+        if (ref) { try { await ref.create({ createdAt: new Date().toISOString(), leadId: lead.id }); } catch(e) { if (e.code === 6 || e.code === 'already-exists') continue; throw e; } }
+        else { if (claims.has(key)) continue; claims.add(key); }
+        try {
+          if (!sendReminder) throw Error('Telegram unavailable');
+          await sendReminder(lead.ownerId, `CRM: qayta bog‘lanish\n${lead.name}\nTelefon: ${lead.phone || '-'}\nSana: ${lead.followUpDate}\n${lead.notes || ''}`);
+          sent++;
+        } catch(e) { if (ref) await ref.delete(); else claims.delete(key); throw e; }
+      } catch { failed++; }
+    }
+    return {sent,failed};
+  }
   async function save(id, value, create = false) {
     const col = collection();
     if (col) {
@@ -77,7 +99,8 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
   app.get('/api/crm', authRequired, guard, wrap(async (_req, res) => {
     const col = collection();
     const leads = col ? (await col.orderBy('createdAt', 'desc').limit(500).get()).docs.map(d => ({ ...d.data(), id: d.id })) : [...memory.values()].sort((a,b) => b.createdAt.localeCompare(a.createdAt));
-    res.json({ leads, statuses, configured: required.every(k => !!env()[k]), pageId: env().META_PAGE_ID || '', accountId: env().META_AD_ACCOUNT_ID || '' });
+    const employees = await getEmployees();
+    res.json({ leads, statuses, employees, today: today(), configured: required.every(k => !!env()[k]), pageId: env().META_PAGE_ID || '', accountId: env().META_AD_ACCOUNT_ID || '' });
   }));
   app.post('/api/crm/check', authRequired, guard, wrap(async (_req, res) => {
     const page = await graph(env().META_PAGE_ID, 'id,name,subscribed_apps{id,subscribed_fields}');
@@ -95,7 +118,17 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     if (!/^[\w-]{1,100}$/.test(req.params.id) || !statuses.includes(req.body.status)) return res.status(400).json({ error: 'Noto‘g‘ri lid yoki holat' });
     const col = collection();
     if (col ? !(await col.doc(req.params.id).get()).exists : !memory.has(req.params.id)) return res.status(404).json({ error: 'Lid topilmadi' });
-    await save(req.params.id, { status: req.body.status, notes: String(req.body.notes || '').slice(0,2000), owner: String(req.body.owner || '').slice(0,120), updatedAt: new Date().toISOString() });
+    const current = col ? (await col.doc(req.params.id).get()).data() : memory.get(req.params.id);
+    const ownerId = String(req.body.ownerId ?? current.ownerId ?? '');
+    const followUpDate = String(req.body.followUpDate ?? current.followUpDate ?? '');
+    const employee = ownerId ? (await getEmployees()).find(u => u.id === ownerId) : null;
+    if (ownerId && !employee) fail('Mas’ul xodim topilmadi yoki CRM ruxsati yo‘q.');
+    if (followUpDate && (!/^\d{4}-\d{2}-\d{2}$/.test(followUpDate) || !Number.isFinite(Date.parse(followUpDate)) || new Date(followUpDate).toISOString().slice(0,10) !== followUpDate)) fail('Qayta bog‘lanish sanasi noto‘g‘ri.');
+    if (followUpDate && !ownerId) fail('Eslatma uchun mas’ul xodimni tanlang.');
+    const done = req.body.followUpDone === undefined ? !!current.followUpDone : req.body.followUpDone === true || req.body.followUpDone === 'on';
+    const changed = ownerId !== (current.ownerId || '') || followUpDate !== (current.followUpDate || '') || (current.followUpDone && !done);
+    await save(req.params.id, { status: req.body.status, notes: String(req.body.notes || '').slice(0,2000), owner: employee?.name || String(req.body.owner || '').slice(0,120), ownerId, followUpDate, followUpDone: done,
+      followUpVersion: changed ? crypto.randomUUID() : current.followUpVersion || '', updatedAt: new Date().toISOString() });
     res.json({ ok: true });
   }));
   app.get('/api/crm/meta/webhook', (req, res) => {
@@ -120,4 +153,5 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     }
     res.json({ ok: true });
   }));
+  return { sendReminders };
 };

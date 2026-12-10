@@ -169,7 +169,10 @@
             <label>Qidiruv<input id="crmSearch" placeholder="Ism, telefon yoki reklama ID"></label>
             <label>Holat<select id="crmFilter"><option value="">Barchasi</option></select></label>
           </div>
-          <p id="crmCount"></p><div id="crmLeads" class="crm-grid"></div>
+          <div class="crm-controls"><label>Qayta bog‘lanish kalendari<input type="date" id="crmCalendar"></label><button type="button" id="crmCalendarClear">Barcha sanalar</button></div>
+          <p id="crmDue" class="crm-notice" role="status"></p>
+          <p id="crmCount"></p><div id="crmLeads" class="crm-board"></div>
+          <dialog id="crmDetail" class="crm-dialog"><button type="button" id="crmDetailClose" class="ghost">Yopish ✕</button><div id="crmDetailBody"></div></dialog>
         </div>
       </section>
       <section id="dashboard" class="page active">

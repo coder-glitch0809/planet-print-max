@@ -783,7 +783,8 @@ function sanitizeText(text, max = 120) {
 }
 
 app.use(express.json({ limit: "8mb", verify: (req, _res, buf) => { if (req.originalUrl.startsWith("/api/crm/meta/webhook")) req.rawBody = buf; } }));
-require("./crm")(app, { authRequired, canAccess, getDb: () => firestore, memoryAllowed: MEMORY_WRITES_ALLOWED, encryptionSecret: JWT_SECRET });
+const crm = require("./crm")(app, { authRequired, canAccess, getDb: () => firestore, memoryAllowed: MEMORY_WRITES_ALLOWED, encryptionSecret: JWT_SECRET,
+  getEmployees: () => telegramStaff.crmEmployees(), sendReminder: (id, text) => telegramStaff.sendCRMReminder(id, text) });
 app.use("/assets", express.static(path.join(__dirname, "assets")));
 app.get("/styles.css", (_req, res) => res.sendFile(path.join(__dirname, "styles.css")));
 app.get("/app.js", (_req, res) => res.sendFile(path.join(__dirname, "app.js")));
@@ -988,10 +989,10 @@ app.post("/api/telegram/send-design", authRequired, async (req, res) => {
 app.get("/api/cron/deadlines", async (req, res) => {
   const secret = String(process.env.CRON_SECRET || "");
   if (secret && req.get("authorization") !== `Bearer ${secret}`) return res.sendStatus(401);
-  const [deadlines, weekly] = await Promise.allSettled([telegramStaff.sendDeadlineReminders(), telegramStaff.sendWeeklyReport()]);
+  const [deadlines, weekly, followups] = await Promise.allSettled([telegramStaff.sendDeadlineReminders(), telegramStaff.sendWeeklyReport(), crm.sendReminders()]);
   const value = result => result.status === "fulfilled" ? result.value : { error: result.reason?.message };
   res.status(deadlines.status === "rejected" && weekly.status === "rejected" ? 502 : 200)
-    .json({ ok: true, ...value(deadlines), weeklyReport: value(weekly) });
+    .json({ ok: true, ...value(deadlines), weeklyReport: value(weekly), crm: value(followups) });
 });
 
 app.get("/api/telegram/photo/:fileId", authRequired, async (req, res) => {
