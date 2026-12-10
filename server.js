@@ -62,7 +62,7 @@ const DEFAULT_FINANCE = {
   payment: { lastArchiveMonth: "", lastPaidMonth: "" },
   settings: { tax: 0, reserve: 0, other: 0 }
 };
-const FINANCE_PERMS = ["dashboard", "projects", "designs", "workers", "founders", "expenses", "payments", "reports", "measurements", "settings"];
+const FINANCE_PERMS = ["crm", "dashboard", "projects", "designs", "workers", "founders", "expenses", "payments", "reports", "measurements", "settings"];
 
 let firestore;
 const memoryStore = global.__planetPrintMemoryStore || {
@@ -782,7 +782,8 @@ function sanitizeText(text, max = 120) {
     .slice(0, max);
 }
 
-app.use(express.json({ limit: "8mb" }));
+app.use(express.json({ limit: "8mb", verify: (req, _res, buf) => { if (req.originalUrl.startsWith("/api/crm/meta/webhook")) req.rawBody = buf; } }));
+require("./crm")(app, { authRequired, canAccess, getDb: () => firestore, memoryAllowed: MEMORY_WRITES_ALLOWED });
 app.use("/assets", express.static(path.join(__dirname, "assets")));
 app.get("/styles.css", (_req, res) => res.sendFile(path.join(__dirname, "styles.css")));
 app.get("/app.js", (_req, res) => res.sendFile(path.join(__dirname, "app.js")));

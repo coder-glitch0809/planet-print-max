@@ -603,3 +603,5 @@ td .small-btn { margin-bottom: 4px; }
 .tg-problem { background: var(--danger-soft); color: var(--danger); }
 .tg-ok { background: var(--ok-soft); color: var(--ok); }
 .telegram-staff-list p { margin: 6px 0; overflow-wrap: anywhere; }
+
+.crm-controls{display:flex;flex-wrap:wrap;gap:16px;margin:20px 0;align-items:end}.crm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px}.crm-lead{border:1px solid #8895a455;border-radius:14px;padding:20px;display:grid;gap:12px;overflow-wrap:anywhere}.crm-lead label{display:grid;gap:6px}.crm-lead textarea{min-height:80px;width:100%}

@@ -27,8 +27,8 @@ const TOKEN_KEY = "pp_token_v1";
       shot: "Shot (kartadan yechilgan)"
     };
 
-    const ALL_PERMS = ["dashboard", "projects", "designs", "workers", "founders", "expenses", "payments", "reports", "measurements", "settings"];
-    const PAGE_TITLES = {
+    const ALL_PERMS = ["crm", "dashboard", "projects", "designs", "workers", "founders", "expenses", "payments", "reports", "measurements", "settings"];
+    const PAGE_TITLES = { crm: "CRM va Ads menejer",
       dashboard: "Dashboard",
       projects: "Loyihalar",
       designs: "Dizaynlar",
@@ -430,7 +430,7 @@ const TOKEN_KEY = "pp_token_v1";
       el.permGrid.innerHTML = ALL_PERMS.map((p) => `<label class="perm-item"><input type="checkbox" data-perm="${p}" ${selected.includes(p) ? "checked" : ""} /> ${PAGE_TITLES[p]}</label>`).join("");
     }
     function renderTabs() {
-      const base = ["dashboard", "projects", "designs", "payments", "workers", "measurements", "founders", "expenses", "reports", "archive", "settings"];
+      const base = ["dashboard", "projects", "designs", "payments", "workers", "measurements", "founders", "expenses", "reports", "archive", "crm", "settings"];
       const visible = base.filter((page) => page === "payments"
         ? hasPerm("payments") && !["viewer", "client"].includes(state.currentUser.role)
         : page === "reports"
@@ -452,6 +452,7 @@ const TOKEN_KEY = "pp_token_v1";
     function showPage(page) {
       const btn = el.tabs.querySelector(`[data-page="${page}"]`);
       if (!btn) return false;
+      if (page === "crm") loadCRM();
       Array.from(el.tabs.querySelectorAll(".tab")).forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
       el.pages.forEach((x) => x.classList.remove("active"));
@@ -2561,3 +2562,45 @@ const TOKEN_KEY = "pp_token_v1";
     }
 
     init();
+
+let crmData = { leads: [], statuses: [] };
+const crmEl = id => document.getElementById(id);
+const crmEscape = value => String(value || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+async function loadCRM() {
+  try {
+    crmData = await apiRequest('/api/crm');
+    crmEl('crmConnection').textContent = crmData.configured ? `Meta sozlangan ? Sahifa: ${crmData.pageId}. Ulanishni tekshiring.` : 'Meta ulanmagan: serverda Meta kalitlari va sahifa ID sozlanishi kerak.';
+    const selected = crmEl('crmFilter').value;
+    crmEl('crmFilter').innerHTML = '<option value="">Barchasi</option>' + crmData.statuses.map(s => `<option>${crmEscape(s)}</option>`).join('');
+    crmEl('crmFilter').value = selected;
+    renderCRM();
+  } catch(e) { crmData.leads = []; renderCRM(); crmEl('crmConnection').textContent = e.message; }
+}
+function renderCRM() {
+  const q = crmEl('crmSearch').value.toLowerCase(), status = crmEl('crmFilter').value;
+  const rows = crmData.leads.filter(l => (!status || l.status === status) && [l.name,l.phone,l.adId,l.owner].join(' ').toLowerCase().includes(q));
+  crmEl('crmCount').textContent = `${rows.length} ta lid ko?rsatilmoqda (eng so?nggi 500 ta)`;
+  crmEl('crmLeads').innerHTML = rows.length ? rows.map(l => `<form class="crm-lead" data-id="${crmEscape(l.id)}">
+    <h3>${crmEscape(l.name)}</h3><p>${crmEscape(l.phone)} ? ${crmEscape(l.email)}</p>
+    <p>${crmEscape(l.source)} ? ${crmEscape(new Date(l.createdAt).toLocaleString('uz-UZ'))}</p>
+    <p>Reklama: ${crmEscape(l.adId || '?')} ? Forma: ${crmEscape(l.formId || '?')}</p>
+    <label>Holat<select name="status">${crmData.statuses.map(s => `<option ${s === l.status ? 'selected' : ''}>${crmEscape(s)}</option>`).join('')}</select></label>
+    <label>Mas?ul xodim<input name="owner" maxlength="120" value="${crmEscape(l.owner)}"></label>
+    <label>Aloqa va kelishuv izohi<textarea name="notes" maxlength="2000">${crmEscape(l.notes)}</textarea></label>
+    <button type="submit">Saqlash</button></form>`).join('') : '<p>Lidlar topilmadi. Reklama lidlari kelganda shu yerda ko?rinadi.</p>';
+}
+crmEl('crmSearch').addEventListener('input', renderCRM);
+crmEl('crmFilter').addEventListener('change', renderCRM);
+crmEl('crmRefresh').addEventListener('click', loadCRM);
+crmEl('crmCheck').addEventListener('click', async () => {
+  crmEl('crmMessage').textContent = 'Tekshirilmoqda?';
+  try { const r = await apiRequest('/api/crm/check', { method: 'POST' }); crmEl('crmMessage').textContent = `${r.name}: ${r.subscribed ? 'leadgen obunasi faol' : 'sahifa ochildi, leadgen obunasi tasdiqlanmadi'}`; }
+  catch(e) { crmEl('crmMessage').textContent = e.message; }
+});
+async function crmSubmit(event, url, method) {
+  event.preventDefault(); const form = event.target; const button = form.querySelector('button'); button.disabled = true;
+  try { await apiRequest(url, { method, body: JSON.stringify(Object.fromEntries(new FormData(form))) }); crmEl('crmMessage').textContent = 'Saqlandi'; if (form.id === 'crmForm') form.reset(); await loadCRM(); }
+  catch(e) { crmEl('crmMessage').textContent = e.message; } finally { button.disabled = false; }
+}
+crmEl('crmForm').addEventListener('submit', e => crmSubmit(e, '/api/crm/leads', 'POST'));
+crmEl('crmLeads').addEventListener('submit', e => crmSubmit(e, '/api/crm/leads/' + encodeURIComponent(e.target.dataset.id), 'PATCH'));

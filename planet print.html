@@ -124,6 +124,30 @@
         </div>
       </section>
 
+      <section id="crm" class="page">
+        <div class="card panel">
+          <h2>CRM va Ads menejer</h2>
+          <p>Reklamadan kelgan lidlar, mijozlar bilan aloqa va sotuv holati.</p>
+          <p id="crmConnection" role="status">Ulanish holati yuklanmoqda?</p>
+          <button type="button" id="crmCheck">Meta ulanishini tekshirish</button>
+          <a href="https://adsmanager.facebook.com/" target="_blank" rel="noopener noreferrer">Meta Ads Manager ?</a>
+          <button type="button" id="crmRefresh">Yangilash</button>
+          <p id="crmMessage" role="status"></p>
+        </div>
+        <div class="card panel">
+          <h3>Lid qo?shish</h3>
+          <form id="crmForm" class="crm-controls">
+            <label>Ism<input name="name" required maxlength="120"></label>
+            <label>Telefon<input name="phone" type="tel" required maxlength="40"></label>
+            <button type="submit">Qo?shish</button>
+          </form>
+          <div class="crm-controls">
+            <label>Qidiruv<input id="crmSearch" placeholder="Ism, telefon yoki reklama ID"></label>
+            <label>Holat<select id="crmFilter"><option value="">Barchasi</option></select></label>
+          </div>
+          <p id="crmCount"></p><div id="crmLeads" class="crm-grid"></div>
+        </div>
+      </section>
       <section id="dashboard" class="page active">
         <div class="report-toolbar card">
           <div><label for="dashboardYear">Hisobot yili</label><select id="dashboardYear"></select></div>

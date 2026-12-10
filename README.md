@@ -110,3 +110,18 @@ Avval Ishchilar kartasi orqali ulangan xodimlar uchun telefonni foydalanuvchi ka
 Bog‘lanishlar Firebase `telegramStaff` kolleksiyasida saqlanadi; Firebase bo‘lmagan xotira rejimida server qayta ishga tushsa yo‘qoladi. Telegram yuborish xatosi moliyaviy yozuvni bekor qilmaydi; avtomatik qayta yuborish navbati yo‘q. Haqiqiy Telegram/Firebase xizmatlariga tegmasdan regressiya testlari: `npm test`.
 
 Telegram kontakt va webhook talablari: https://core.telegram.org/bots/api#keyboardbutton va https://core.telegram.org/bots/api#setwebhook.
+
+## CRM va Meta Lead Ads
+CRM bo‘limiga kirish uchun foydalanuvchiga `crm` ruxsatini bering. Superadmin avtomatik kiradi. Lidlar Firestore `crm_leads` kolleksiyasida saqlanadi; moliya bilan aralashmaydi. Ro‘yxat eng so‘nggi 500 lidni ko‘rsatadi.
+
+Hosting muhitida quyidagilarni sozlang (maxfiy tokenlarni brauzerga yoki gitga joylamang):
+- META_APP_ID, META_APP_SECRET
+- META_PAGE_ID, META_PAGE_TOKEN
+- META_VERIFY_TOKEN (o‘zingiz yaratgan tasodifiy maxfiy satr)
+- META_GRAPH_VERSION (Meta ilovangiz qo‘llaydigan Graph API versiyasi, vXX.0 formatida)
+- META_AD_ACCOUNT_ID (ixtiyoriy)
+
+Meta ilovasida HTTPS callback: `https://DOMEN/api/crm/meta/webhook`. Verify token META_VERIFY_TOKEN bilan bir xil bo‘lsin. Page uchun `leadgen` webhook obunasini yoqing, ilovani sahifaga ulang va token uchun lidlarni o‘qish ruxsatlarini tasdiqlang. CRMdagi “Meta ulanishini tekshirish” tugmasidan foydalaning. Test lid yuborib ism va telefon paydo bo‘lishini tekshiring. Takroriy webhook bir lidni qayta yaratmaydi; saqlash yoki Meta xatosida server 503 qaytaradi, Meta qayta yuborishi mumkin.
+
+Ads Manager havolasi reklama kabinetini ochadi; kampaniya yaratish va reklama xarajatlarini ichki boshqarish bu modulga kirmaydi. Haqiqiy hisob bilan yakuniy tekshiruv uchun yuqoridagi sozlamalar zarur.
+Meta qo‘llanma: https://developers.facebook.com/docs/graph-api/webhooks/getting-started/webhooks-for-leadgen/
