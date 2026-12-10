@@ -783,7 +783,7 @@ function sanitizeText(text, max = 120) {
 }
 
 app.use(express.json({ limit: "8mb", verify: (req, _res, buf) => { if (req.originalUrl.startsWith("/api/crm/meta/webhook")) req.rawBody = buf; } }));
-require("./crm")(app, { authRequired, canAccess, getDb: () => firestore, memoryAllowed: MEMORY_WRITES_ALLOWED });
+require("./crm")(app, { authRequired, canAccess, getDb: () => firestore, memoryAllowed: MEMORY_WRITES_ALLOWED, encryptionSecret: JWT_SECRET });
 app.use("/assets", express.static(path.join(__dirname, "assets")));
 app.get("/styles.css", (_req, res) => res.sendFile(path.join(__dirname, "styles.css")));
 app.get("/app.js", (_req, res) => res.sendFile(path.join(__dirname, "app.js")));

@@ -452,7 +452,7 @@ const TOKEN_KEY = "pp_token_v1";
     function showPage(page) {
       const btn = el.tabs.querySelector(`[data-page="${page}"]`);
       if (!btn) return false;
-      if (page === "crm") loadCRM();
+      if (page === "crm") { loadCRM(); loadCRMChannel(); }
       Array.from(el.tabs.querySelectorAll(".tab")).forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
       el.pages.forEach((x) => x.classList.remove("active"));
@@ -2604,3 +2604,35 @@ async function crmSubmit(event, url, method) {
 }
 crmEl('crmForm').addEventListener('submit', e => crmSubmit(e, '/api/crm/leads', 'POST'));
 crmEl('crmLeads').addEventListener('submit', e => crmSubmit(e, '/api/crm/leads/' + encodeURIComponent(e.target.dataset.id), 'PATCH'));
+async function loadCRMChannel() {
+  crmEl('crmChannel').classList.toggle('hidden', !isSuperAdmin());
+  if (!isSuperAdmin()) return;
+  crmEl('crmCallback').textContent = location.origin + '/api/crm/meta/webhook';
+  try {
+    const data = await apiRequest('/api/crm/channel');
+    const form = crmEl('crmChannelForm');
+    for (const [key, value] of Object.entries(data.values)) form.elements[key].value = value;
+    for (const [key, saved] of Object.entries(data.secrets)) {
+      form.elements[key].value = '';
+      form.elements[key].placeholder = saved ? 'Saqlangan' : 'Kiritish kerak';
+      form.elements[key].required = !saved;
+    }
+    crmEl('crmChannelStatus').textContent = data.missing.length ? 'Kanal sozlanmagan: ' + data.missing.join(', ') : 'Kanal sozlamalari saqlangan. Obuna va test lid bilan tekshiring.';
+  } catch (e) { crmEl('crmChannelStatus').textContent = e.message; }
+}
+crmEl('crmChannelForm').addEventListener('submit', async event => {
+  event.preventDefault(); const form = event.target, button = form.querySelector('button'); button.disabled = true;
+  try {
+    await apiRequest('/api/crm/channel', {method:'PUT', body:JSON.stringify(Object.fromEntries(new FormData(form)))});
+    form.reset(); await loadCRMChannel(); await loadCRM();
+  } catch (e) { crmEl('crmChannelStatus').textContent = e.message; }
+  finally { button.disabled = false; }
+});
+crmEl('crmSubscribe').addEventListener('click', async event => {
+  event.target.disabled = true;
+  try {
+    await apiRequest('/api/crm/channel/subscribe', {method:'POST'});
+    crmEl('crmChannelStatus').textContent = 'Sahifa leadgen kanaliga ulandi. Endi test lid yuboring.';
+  } catch(e) { crmEl('crmChannelStatus').textContent = e.message; }
+  finally { event.target.disabled = false; }
+});

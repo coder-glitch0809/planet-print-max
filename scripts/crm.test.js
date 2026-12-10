@@ -13,4 +13,24 @@ test('CRM permissions, lead updates and webhook rejection', async t => {
  const data = (await request('')).body; assert.equal(data.leads.length,1); assert.equal(data.leads[0].owner,'Vali');
  assert.equal((await request('/leads/'+created.body.id,'PATCH',{status:'invalid'})).status,400);
  assert.equal((await request('/meta/webhook')).status,403);
+ assert.equal((await request('/channel')).status,403);
+ const missing = await request('/check','POST');
+ assert.equal(missing.status,400);
+ assert.match(missing.body.error,/META_/);
+});
+
+test('channel settings are encrypted, redacted and preserved on blank secret updates', async t => {
+ let stored;
+ const db = { collection: () => ({ doc: () => ({ get: async () => ({exists:!!stored,data:()=>stored}), set: async value => { stored = value; } }) }) };
+ const app = express(); app.use(express.json());
+ require('../crm')(app,{authRequired:(req,res,next)=>{req.user={role:'super_admin'};next();},canAccess:()=>true,getDb:()=>db,encryptionSecret:'isolated-channel-test-key'});
+ const server = app.listen(0,'127.0.0.1'); await new Promise(r=>server.once('listening',r)); t.after(()=>new Promise(r=>server.close(r)));
+ const request = async (method,body) => { const response = await fetch(`http://127.0.0.1:${server.address().port}/api/crm/channel`,{method,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}); return {status:response.status,body:await response.json()}; };
+ const values={META_APP_ID:'123',META_PAGE_ID:'456',META_GRAPH_VERSION:'v27.0',META_APP_SECRET:'private-app-secret',META_PAGE_TOKEN:'private-page-token',META_VERIFY_TOKEN:'private-verify-token'};
+ assert.equal((await request('PUT',values)).status,200);
+ assert.ok(!JSON.stringify(stored).includes('private-'));
+ const read = await request('GET'); assert.equal(read.body.secrets.META_PAGE_TOKEN,true); assert.ok(!JSON.stringify(read.body).includes('private-'));
+ assert.equal((await request('PUT',{META_PAGE_TOKEN:'',META_PAGE_ID:'789'})).status,200);
+ assert.equal((await request('GET')).body.values.META_PAGE_ID,'789');
+ assert.equal((await request('GET')).body.secrets.META_PAGE_TOKEN,true);
 });

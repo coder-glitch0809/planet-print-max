@@ -1,10 +1,52 @@
 const crypto = require('crypto');
-module.exports = function registerCRM(app, { authRequired, canAccess, getDb, memoryAllowed }) {
+module.exports = function registerCRM(app, { authRequired, canAccess, getDb, memoryAllowed, encryptionSecret }) {
   const memory = new Map();
   const statuses = ['Yangi', 'Bog‘lanildi', 'Taklif yuborildi', 'Sotuv', 'Rad etildi'];
-  const env = () => process.env;
+  const context = new (require('async_hooks').AsyncLocalStorage)();
+  const env = () => context.getStore() || process.env;
+  const keys = ['META_APP_ID','META_APP_SECRET','META_PAGE_ID','META_PAGE_TOKEN','META_VERIFY_TOKEN','META_GRAPH_VERSION','META_AD_ACCOUNT_ID'];
+  const required = keys.filter(k => k !== 'META_AD_ACCOUNT_ID');
+  const secretKeys = ['META_APP_SECRET','META_PAGE_TOKEN','META_VERIFY_TOKEN'];
+  const cipherKey = () => {
+    if (!encryptionSecret) throw Error('Encryption unavailable');
+    return crypto.createHash('sha256').update(encryptionSecret).digest();
+  };
+  function encrypt(value) {
+    const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', cipherKey(), iv);
+    const data = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
+    return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: data.toString('base64') };
+  }
+  function decrypt(value) {
+    const cipher = crypto.createDecipheriv('aes-256-gcm', cipherKey(), Buffer.from(value.iv, 'base64'));
+    cipher.setAuthTag(Buffer.from(value.tag, 'base64'));
+    return JSON.parse(Buffer.concat([cipher.update(Buffer.from(value.data, 'base64')), cipher.final()]).toString('utf8'));
+  }
+  app.use('/api/crm', async (_req, res, next) => {
+    try {
+      const db = getDb();
+      const doc = db ? await db.collection('crm_private').doc('meta').get() : null;
+      const saved = doc?.exists ? decrypt(doc.data()) : {};
+      context.run({ ...process.env, ...saved }, next);
+    } catch { res.status(503).json({ error: 'Kanal sozlamalarini o‘qib bo‘lmadi. Baza va server shifrlash kalitini tekshiring.' }); }
+  });
   const guard = (req, res, next) => canAccess(req, 'crm') && req.user.role !== 'client' ? next() : res.status(403).json({ error: 'CRM uchun ruxsat kerak' });
-  const wrap = fn => async (req, res) => { try { await fn(req, res); } catch { res.status(503).json({ error: 'CRM yoki Meta bilan aloqa xatosi. Qayta urinib ko‘ring.' }); } };
+  const wrap = fn => async (req, res) => { try { await fn(req, res); } catch(e) { res.status(e.publicStatus || 503).json({ error: e.publicMessage || 'CRM yoki Meta bilan aloqa xatosi. Qayta urinib ko‘ring.' }); } };
+  const fail = (message, status = 400) => { throw Object.assign(new Error(message), { publicMessage: message, publicStatus: status }); };
+  const admin = (req,res,next) => req.user.role === 'super_admin' ? next() : res.status(403).json({ error: 'Kanalni faqat superadmin sozlaydi' });
+  app.get('/api/crm/channel', authRequired, guard, admin, wrap(async (_req,res) => {
+    res.json({ values: Object.fromEntries(keys.filter(k => !secretKeys.includes(k)).map(k => [k,env()[k] || ''])), secrets: Object.fromEntries(secretKeys.map(k => [k,!!env()[k]])), missing: required.filter(k => !env()[k]) });
+  }));
+  app.put('/api/crm/channel', authRequired, guard, admin, wrap(async (req,res) => {
+    const db = getDb();
+    if (!db) fail('Kanalni saqlash uchun Firebase bazasi ulangan bo‘lishi kerak.',503);
+    const values = Object.fromEntries(keys.map(k => [k, String(req.body[k] || env()[k] || '').trim()]));
+    if (required.some(k => !values[k])) fail('Majburiy maydonlarni to‘ldiring: ' + required.filter(k => !values[k]).join(', '));
+    if (!/^v\d+\.\d+$/.test(values.META_GRAPH_VERSION)) fail('API versiyasi v27.0 kabi formatda bo‘lishi kerak.');
+    if (!['META_APP_ID','META_PAGE_ID'].every(k => /^\d+$/.test(values[k]))) fail('App ID va Page ID faqat raqamlardan iborat bo‘lsin.');
+    if (keys.some(k => values[k].length > 4096)) fail('Maydon qiymati juda uzun.');
+    await db.collection('crm_private').doc('meta').set(encrypt(values));
+    res.json({ ok: true });
+  }));
   const collection = () => { const db = getDb(); if (!db && !memoryAllowed) throw Error('Database unavailable'); return db?.collection('crm_leads'); };
   async function save(id, value, create = false) {
     const col = collection();
@@ -13,21 +55,32 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       else await col.doc(id).update(value);
     } else if (!create || !memory.has(id)) memory.set(id, { ...memory.get(id), ...value });
   }
-  async function graph(id, fields) {
-    if (!/^v\d+\.\d+$/.test(env().META_GRAPH_VERSION || '')) throw Error('Version required');
-    const url = new URL(`https://graph.facebook.com/${env().META_GRAPH_VERSION}/${encodeURIComponent(id)}`);
+  async function graph(id, fields, subscribe = false) {
+    const missing = required.filter(k => !env()[k]);
+    if (missing.length) fail('Meta kanali sozlanmagan. Yetishmayapti: ' + missing.join(', '));
+    if (!/^v\d+\.\d+$/.test(env().META_GRAPH_VERSION || '')) fail('Meta Graph API versiyasi noto‘g‘ri.');
+    const url = new URL(`https://graph.facebook.com/${env().META_GRAPH_VERSION}/${encodeURIComponent(id)}${subscribe ? '/subscribed_apps' : ''}`);
     url.searchParams.set('fields', fields);
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${env().META_PAGE_TOKEN}` }, signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw Error('Meta error');
-    return response.json();
+    const response = await fetch(url, { method: subscribe ? 'POST' : 'GET', headers: { Authorization: `Bearer ${env().META_PAGE_TOKEN}`, ...(subscribe ? {'Content-Type':'application/x-www-form-urlencoded'} : {}) }, ...(subscribe ? { body: 'subscribed_fields=leadgen' } : {}), signal: AbortSignal.timeout(10000) });
+    const data = await response.json();
+    if (!response.ok || data.error) {
+      const code = Number(data.error?.code);
+      fail(code === 190 ? 'Meta tokeni yaroqsiz yoki muddati tugagan. Yangi Page Access Token kiriting.' : [10,200].includes(code) ? 'Meta ruxsati yetarli emas: leads_retrieval va pages_manage_metadata hamda sahifaga kirishni tekshiring.' : `Meta so‘rovni rad etdi (kod ${code || response.status}). Page ID, App ID va token shu sahifaga tegishli ekanini tekshiring.`, 502);
+    }
+    return data;
   }
+  app.post('/api/crm/channel/subscribe', authRequired, guard, admin, wrap(async (_req,res) => {
+    const result = await graph(env().META_PAGE_ID, 'id', true);
+    if (!result.success) fail('Meta obunani tasdiqlamadi.',502);
+    res.json({ ok: true });
+  }));
   app.get('/api/crm', authRequired, guard, wrap(async (_req, res) => {
     const col = collection();
     const leads = col ? (await col.orderBy('createdAt', 'desc').limit(500).get()).docs.map(d => ({ ...d.data(), id: d.id })) : [...memory.values()].sort((a,b) => b.createdAt.localeCompare(a.createdAt));
-    res.json({ leads, statuses, configured: ['META_PAGE_TOKEN','META_PAGE_ID','META_APP_SECRET','META_VERIFY_TOKEN','META_GRAPH_VERSION'].every(k => !!env()[k]), pageId: env().META_PAGE_ID || '', accountId: env().META_AD_ACCOUNT_ID || '' });
+    res.json({ leads, statuses, configured: required.every(k => !!env()[k]), pageId: env().META_PAGE_ID || '', accountId: env().META_AD_ACCOUNT_ID || '' });
   }));
   app.post('/api/crm/check', authRequired, guard, wrap(async (_req, res) => {
-    const page = await graph(env().META_PAGE_ID, 'id,name,subscribed_apps');
+    const page = await graph(env().META_PAGE_ID, 'id,name,subscribed_apps{id,subscribed_fields}');
     const subscribed = (page.subscribed_apps?.data || []).some(a => a.id === env().META_APP_ID && a.subscribed_fields?.includes('leadgen'));
     res.json({ name: page.name, subscribed });
   }));

@@ -112,6 +112,8 @@ Bog‘lanishlar Firebase `telegramStaff` kolleksiyasida saqlanadi; Firebase bo�
 Telegram kontakt va webhook talablari: https://core.telegram.org/bots/api#keyboardbutton va https://core.telegram.org/bots/api#setwebhook.
 
 ## CRM va Meta Lead Ads
+Superadmin CRM → Kanallar oynasida Meta kanalini sozlashi mumkin. Sozlamalar `crm_private/meta` hujjatida AES-256-GCM bilan shifrlanadi. Hostingdagi JWT_SECRET barqaror bo‘lishi kerak; uni o‘zgartirishdan oldin kanal kalitlarini qayta kiritishga tayyorlang. Firestore mijoz qoidalari `crm_private` uchun o‘qish va yozishni taqiqlashi kerak; server Admin SDK orqali ishlaydi. Bo‘sh maxfiy maydon oldingi qiymatni saqlaydi. “Sahifani leadgen kanaliga ulash” Meta Page obunasini yaratadi; Meta ilovasidagi Webhooks callback sozlamasi alohida bajariladi. Kanal sozlamasi saqlanishi haqiqiy lid kelgani degani emas — test lid bilan tekshiring.
+
 CRM bo‘limiga kirish uchun foydalanuvchiga `crm` ruxsatini bering. Superadmin avtomatik kiradi. Lidlar Firestore `crm_leads` kolleksiyasida saqlanadi; moliya bilan aralashmaydi. Ro‘yxat eng so‘nggi 500 lidni ko‘rsatadi.
 
 Hosting muhitida quyidagilarni sozlang (maxfiy tokenlarni brauzerga yoki gitga joylamang):

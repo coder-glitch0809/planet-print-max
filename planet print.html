@@ -133,6 +133,30 @@
           <a href="https://adsmanager.facebook.com/" target="_blank" rel="noopener noreferrer">Meta Ads Manager ?</a>
           <button type="button" id="crmRefresh">Yangilash</button>
           <p id="crmMessage" role="status"></p>
+          <details id="crmChannel" class="hidden">
+            <summary>Kanallar — Meta Lead Ads kanalini sozlash</summary>
+            <p>Facebook va Instagram reklamasidagi Instant Form lidlari Facebook sahifasi orqali keladi. Events Manager piksel sozlamasi bu ulanishni almashtirmaydi.</p>
+            <p id="crmChannelStatus" role="status"></p>
+            <form id="crmChannelForm" class="crm-grid" autocomplete="off">
+              <label>Meta App ID<input name="META_APP_ID" inputmode="numeric" required></label>
+              <label>Facebook Page ID<input name="META_PAGE_ID" inputmode="numeric" required></label>
+              <label>Graph API versiyasi<input name="META_GRAPH_VERSION" placeholder="v27.0" required></label>
+              <label>Ads hisob ID (ixtiyoriy)<input name="META_AD_ACCOUNT_ID"></label>
+              <label>App Secret<input type="password" name="META_APP_SECRET" autocomplete="new-password"></label>
+              <label>Page Access Token<input type="password" name="META_PAGE_TOKEN" autocomplete="new-password"></label>
+              <label>Webhook Verify Token<input type="password" name="META_VERIFY_TOKEN" autocomplete="new-password"></label>
+              <button type="submit">Kanalni saqlash</button>
+            </form>
+            <p>Saqlangan maxfiy maydonni bo‘sh qoldirsangiz, avvalgi qiymat saqlanadi.</p>
+            <ol>
+              <li><a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener noreferrer">Meta Developers</a> ichida ilova yarating yoki mavjud ilovani oching. App ID va App Secretni kiriting.</li>
+              <li>Facebook Page ID va shu ilova orqali olingan Page Access Tokenni kiriting. Token uchun leads_retrieval va pages_manage_metadata ruxsatlari hamda sahifadagi lidlarga kirish kerak.</li>
+              <li>O‘zingiz tanlagan maxfiy Verify Tokenni kiriting va kanalni saqlang.</li>
+              <li>Meta ilovasida Webhooks → Page bo‘limiga ushbu Callback URL va ayni Verify Tokenni kiriting: <code id="crmCallback"></code>. leadgen hodisasini tanlang.</li>
+              <li>Quyidagi tugma bilan sahifani ulang, keyin “Meta ulanishini tekshirish”ni bosing va test lid yuboring.</li>
+            </ol>
+            <button id="crmSubscribe" type="button">Sahifani leadgen kanaliga ulash</button>
+          </details>
         </div>
         <div class="card panel">
           <h3>Lid qo?shish</h3>
