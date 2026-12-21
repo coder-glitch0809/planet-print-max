@@ -473,6 +473,8 @@ const TOKEN_KEY = "pp_token_v1";
         permissions: Array.isArray(user?.permissions) ? user.permissions : ["dashboard"]
       };
       el.authSection.classList.add("hidden");
+      const pubSite = document.getElementById("publicSite");
+      if (pubSite) pubSite.classList.add("hidden");
       el.appSection.classList.remove("hidden");
       setSidebar(false);
       el.appSection.classList.toggle("is-limited", !isSuperAdmin());
@@ -1961,20 +1963,38 @@ const TOKEN_KEY = "pp_token_v1";
       }
     }
     function logout() {
+      ++crmRequest;
+      crmData = {leads:[],statuses:[]};
+      crmEl('crmDetail').close();
+      for (const id of ['crmLeads','crmDetailBody','crmQueues','crmCount','crmDue','crmOwner','crmSource','crmCampaign','crmAdSet','crmAd','crmAdsBody']) crmEl(id).replaceChildren();
       localStorage.removeItem(TOKEN_KEY);
       state.currentUser = null;
       state.financeLoaded = false;
       state.news = { changelog: [], activity: [] };
+      window.__showStaffLogin = false;
       el.appSection.classList.add("hidden");
       setSidebar(false);
-      el.authSection.classList.remove("hidden");
       el.loginForm.reset();
       msg(el.loginMsg, "", "");
       showAuthMode();
     }
     function showAuthMode() {
-      el.setupBox.classList.toggle("hidden", !needsSetup);
-      el.loginBox.classList.remove("hidden");
+      if (state.currentUser) return;
+      const pubSite = document.getElementById("publicSite");
+      const backBtn = document.getElementById("backToPublicSite");
+      const qs = new URLSearchParams(window.location.search);
+      const forceLogin = needsSetup || qs.get("login") === "1" || window.location.hash === "#login" || window.__showStaffLogin;
+      if (pubSite && !forceLogin) {
+        el.authSection.classList.add("hidden");
+        pubSite.classList.remove("hidden");
+        if (typeof window.loadPublicSite === "function") window.loadPublicSite();
+      } else {
+        if (pubSite) pubSite.classList.add("hidden");
+        el.authSection.classList.remove("hidden");
+        if (backBtn) backBtn.classList.toggle("hidden", needsSetup);
+        el.setupBox.classList.toggle("hidden", !needsSetup);
+        el.loginBox.classList.remove("hidden");
+      }
     }
 
     function wireAuth() {
@@ -2566,27 +2586,81 @@ const TOKEN_KEY = "pp_token_v1";
 let crmData = { leads: [], statuses: [] };
 const crmEl = id => document.getElementById(id);
 const crmEscape = value => String(value || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let crmQueue = 0, crmRequest = 0;
+const crmStamp = value => value ? new Date(value).toLocaleString('ru-RU',{timeZone:'Asia/Tashkent',dateStyle:'short',timeStyle:'short'}) : '';
+const crmStage = status => status === 'Bog‘lanildi' ? 'Gaplashildi' : status;
+const crmDueNow = l => !l.followUpDone && !['Sotuv','Rad etildi'].includes(l.status) && l.followUpDate &&
+  l.followUpDate+' '+(l.followUpTime || '09:00') <= crmData.today+' '+crmData.time;
+function crmOptions(id,items) {
+  const select = crmEl(id), old = select.value;
+  select.replaceChildren(new Option('Barchasi',''),...items.map(([value,label])=>new Option(label,value)));
+  select.value = items.some(([v])=>v===old) ? old : '';
+}
 async function loadCRM() {
+  const request = ++crmRequest;
   try {
-    crmData = await apiRequest('/api/crm');
-    crmEl('crmConnection').textContent = crmData.configured ? `Meta sozlangan ? Sahifa: ${crmData.pageId}. Ulanishni tekshiring.` : 'Meta ulanmagan: serverda Meta kalitlari va sahifa ID sozlanishi kerak.';
-    const selected = crmEl('crmFilter').value;
-    crmEl('crmFilter').innerHTML = '<option value="">Barchasi</option>' + crmData.statuses.map(s => `<option>${crmEscape(s)}</option>`).join('');
-    crmEl('crmFilter').value = selected;
+    const result = await apiRequest('/api/crm');
+    if (request !== crmRequest) return;
+    crmData = result;
+    crmOptions('crmOwner',[['-','Mas’ulsiz'],...result.employees.map(u=>[u.id,u.name])]);
+    updateAdFilters();
+    crmEl('crmConnection').textContent = crmData.configured ? `Meta sozlangan · Sahifa: ${crmData.pageId}. Ulanishni tekshiring.` : 'Meta ulanmagan: serverda Meta kalitlari va sahifa ID sozlanishi kerak.';
+    crmOptions('crmFilter',result.statuses.map(s=>[s,crmStage(s)]));
     renderCRM();
-  } catch(e) { crmData.leads = []; renderCRM(); crmEl('crmConnection').textContent = e.message; }
+  } catch(e) { if (request !== crmRequest) return; crmEl('crmConnection').textContent = e.message; }
+}
+function updateAdFilters() {
+  const channel = crmEl('crmChannelFilter').value;
+  let pool = crmData.leads.filter(l=>!channel || l.channel===channel);
+  for (const [key,field] of [['crmCampaign','campaign'],['crmAdSet','adSet'],['crmAd','ad']]) {
+    const items = new Map();
+    for (const l of pool) {
+      const id = l[field+'Id'];
+      if (id) items.set(String(id),l[field+'Name'] || String(id));
+    }
+    crmOptions(key,[...items]);
+    const select = crmEl(key);
+    select.disabled = !items.size;
+    if (select.value) pool = pool.filter(l=>String(l[field+'Id'])===select.value);
+  }
+  crmOptions('crmSource',[...new Set(pool.map(l=>l.source))].sort().map(s=>[s,s]));
+  return pool;
+}
+for (const id of ['crmChannelFilter','crmCampaign','crmAdSet','crmAd']) {
+  crmEl(id).onchange = () => { crmQueue=0; renderCRM(); };
 }
 function renderCRM() {
   const q = crmEl('crmSearch').value.toLowerCase(), status = crmEl('crmFilter').value, date = crmEl('crmCalendar').value;
-  const rows = crmData.leads.filter(l => (!status || l.status === status) && (!date || l.followUpDate === date) && [l.name,l.phone,l.adId,l.owner].join(' ').toLowerCase().includes(q));
-  const due = crmData.leads.filter(l => l.ownerId === state.currentUser?.id && l.followUpDate && l.followUpDate <= crmData.today && !l.followUpDone && !['Sotuv','Rad etildi'].includes(l.status));
+  const owner = crmEl('crmOwner').value, source = crmEl('crmSource').value;
+  const pool = updateAdFilters();
+  const filtered = pool.filter(l => (!owner || (l.ownerId || '-') === owner) && (!source || l.source === source) &&
+    (!status || l.status === status) && (!date || l.followUpDate === date) &&
+    [l.name,l.phone,l.adId,l.adName,l.adSetName,l.adSetId,l.campaignId,l.owner,l.source,l.campaignName,l.service,l.notes,l.email,l.messages?.[0]?.text].join(' ').toLowerCase().includes(q.trim()));
+  const queues = [['Barchasi',()=>true],['Aloqa qilinmagan',l=>l.status==='Yangi'||l.contact==='Aloqa qilinmagan'],['Gaplashilmadi',l=>l.status==='Gaplashilmadi'],
+    ['Kutishda',l=>l.status==='Kutishda'],['Aloqa vaqti keldi',crmDueNow],['Mening vazifalarim',l=>l.ownerId===state.currentUser?.id && crmDueNow(l)]];
+  crmEl('crmQueues').innerHTML = queues.map(([label,test],i)=>`<button type="button" data-queue="${i}" aria-pressed="${crmQueue===i}"><strong>${filtered.filter(test).length}</strong>${label}</button>`).join('');
+  const rows = filtered.filter(queues[crmQueue][1]).sort((a,b)=>(b.lastInbound || b.createdAt).localeCompare(a.lastInbound || a.createdAt));
+  const due = filtered.filter(l=>l.ownerId===state.currentUser?.id && crmDueNow(l));
   crmEl('crmDue').textContent = due.length ? `Siz uchun ${due.length} ta qayta bog‘lanish vazifasi bor (bugungi va muddati o‘tgan).` : 'Bugun siz uchun bajarilmagan qayta bog‘lanish vazifasi yo‘q.';
-  crmEl('crmCount').textContent = `${rows.length} ta lid · Eng so‘nggi 500 ta`;
-  crmEl('crmLeads').innerHTML = crmData.statuses.filter(s => !status || s === status).map((s,i) => {
+  crmEl('crmCount').textContent = 'Ko‘rsatilgan lidlar: '+rows.length+' · Tanlangan manba va reklama bo‘yicha jami: '+pool.length;
+  if (!rows.length) {
+    crmEl('crmLeads').textContent = crmEl('crmChannelFilter').value==='paid' && !crmData.leads.some(l=>l.channel==='paid')
+      ? 'Target lidlari hali yo‘q. Kanallarda Meta sahifasini ulang va anketalarni sinxronlang. Reklama ma’lumoti yetishmasa, “Meta · manba aniqlanmagan” bo‘limini tekshiring.'
+      : 'Tanlangan filtrlar bo‘yicha lid topilmadi.';
+    return;
+  }
+  crmEl('crmLeads').innerHTML = crmData.statuses.filter(s => (!status || s === status) && (!crmQueue || rows.some(l=>l.status===s))).map((s,i) => {
     const leads = rows.filter(l => l.status === s);
-    return `<section class="crm-column" style="--stage-color:${['#3498db','#8b5cf6','#e9a23b','#22a06b','#8993a4'][i]}"><h3>${crmEscape(s)} <span>${leads.length}</span></h3><div class="crm-column-cards">${leads.map(l => `<button type="button" class="crm-deal" data-lead="${crmEscape(l.id)}"><strong>${crmEscape(l.name)}</strong><span>${crmEscape(l.phone || 'Telefon yo‘q')}</span><small>${crmEscape(l.source)}</small><span class="crm-owner">${crmEscape(l.owner || 'Mas’ul belgilanmagan')}</span>${l.followUpDate ? `<span class="crm-task ${!l.followUpDone && l.followUpDate < crmData.today ? 'overdue' : ''}">${l.followUpDone ? '✓ Bajarilgan' : '◷ Qayta bog‘lanish'} · ${crmEscape(l.followUpDate)}</span>` : ''}</button>`).join('') || '<p class="crm-empty">Bu bosqichda lid yo‘q</p>'}</div></section>`;
+    return `<section class="crm-column" style="--stage-color:${['#3498db','#df6554','#db9529','#8b5cf6','#e9a23b','#22a06b','#8993a4'][crmData.statuses.indexOf(s)]}"><h3>${crmEscape(crmStage(s))} <span>${leads.length}</span></h3><div class="crm-column-cards">${leads.map(l => `<button type="button" class="crm-deal" data-lead="${crmEscape(l.id)}"><strong>${crmEscape(l.name)}</strong><span>${crmEscape(l.phone || 'Telefon yo‘q')}</span><small>${crmEscape(l.source)} · ${crmStamp(l.lastInbound || l.createdAt)}</small>
+      ${l.channel==='paid' ? '<strong>'+crmEscape(l.campaignName || l.campaignId || 'Target')+'</strong><small>'+crmEscape([l.adSetName || l.adSetId,l.adName || l.adId].filter(Boolean).join(' / '))+'</small>' : ''}
+      <span>${crmEscape((l.messages?.[0]?.text || l.service || l.workTitle || l.notes || '').slice(0,100))}</span> ${l.contact && l.status==='Kutishda'?'<small>'+crmEscape(l.contact)+'</small>':''}<span class="crm-owner">${crmEscape(l.owner || 'Mas’ul belgilanmagan')}</span>${l.followUpDate ? `<span class="crm-task ${crmDueNow(l) ? 'overdue' : ''}">${l.followUpDone ? '✓ Bajarilgan' : '◷ Qayta bog‘lanish'} · ${crmEscape(l.followUpDate)} ${crmEscape(l.followUpTime || '09:00')}</span>` : ''}</button>`).join('') || '<p class="crm-empty">Bu bosqichda lid yo‘q</p>'}</div></section>`;
   }).join('');
 }
+crmEl('crmQueues').onclick = e => {
+  const button = e.target.closest('[data-queue]');
+  if (button) { crmQueue = Number(button.dataset.queue); renderCRM(); }
+};
+for (const key of ['crmSource','crmOwner']) crmEl(key).onchange = renderCRM;
 crmEl('crmCalendar').addEventListener('change', renderCRM);
 crmEl('crmCalendarClear').addEventListener('click', () => { crmEl('crmCalendar').value = ''; renderCRM(); });
 crmEl('crmLeads').addEventListener('click', event => {
@@ -2595,13 +2669,22 @@ crmEl('crmLeads').addEventListener('click', event => {
   const employees = crmData.employees || [];
   crmEl('crmDetailBody').innerHTML = `<form class="crm-detail-form" data-id="${crmEscape(l.id)}">
     <h2>${crmEscape(l.name)}</h2><p>${crmEscape(l.phone)} · ${crmEscape(l.source)}</p>
-    <label>Bosqich<select name="status">${crmData.statuses.map(s => `<option ${s === l.status ? 'selected' : ''}>${crmEscape(s)}</option>`).join('')}</select></label>
+    <input type="hidden" name="revision" value="${crmEscape(l.revision)}">
+    <small>${crmStamp(l.createdAt)} · ${crmEscape([l.email,l.campaignName || l.utmCampaign,l.adName,l.service,l.workTitle].filter(Boolean).join(' · '))}</small>
+    ${l.channel!=='other' ? '<div>'+[['Kampaniya',l.campaignName,l.campaignId],['Reklama guruhi',l.adSetName,l.adSetId],['Reklama',l.adName,l.adId],['Anketa','',l.formId]].map(([title,name,id])=>'<p>'+title+': '+crmEscape([name,id].filter(Boolean).join(' · ') || '—')+'</p>').join('')+'</div>' : ''}
+    ${l.answers ? '<details><summary>Anketa javoblari</summary><p style="white-space:pre-line">'+crmEscape(l.answers)+'</p></details>' : ''}
+    ${l.messages ? '<details open><summary>Instagram xabarlari</summary>'+l.messages.map(m=>`<p>${crmStamp(m.at)} · ${crmEscape(m.source)}<br>${crmEscape(m.text)}</p>`).join('')+'</details>' : ''}
+    <label>Bosqich<select name="status">${crmData.statuses.map(s => `<option ${s === l.status ? 'selected' : ''} value="${crmEscape(s)}">${crmEscape(crmStage(s))}</option>`).join('')}</select></label>
     <label>Mas’ul xodim<select name="ownerId"><option value="">Tanlang</option>${employees.map(u => `<option value="${crmEscape(u.id)}" ${u.id === l.ownerId ? 'selected' : ''}>${crmEscape(u.name)}${u.telegramConnected ? ' · Telegram ulangan' : ' · Telegram ulanmagan'}</option>`).join('')}</select></label>
     <label>Qayta bog‘lanish sanasi<input type="date" name="followUpDate" value="${crmEscape(l.followUpDate)}"></label>
+    <label>Vaqt (Toshkent)<input type="time" name="followUpTime" value="${crmEscape(l.followUpTime || '09:00')}"></label>
     <label><input type="checkbox" name="followUpDone" ${l.followUpDone ? 'checked' : ''}> Bog‘lanish bajarildi</label>
-    <p class="section-help">Belgilangan kuni Toshkent vaqti bilan 09:00 dagi tekshiruvda mas’ul xodimning Telegramiga eslatma yuboriladi. Xodim botga ulangan bo‘lishi kerak.</p>
+    <p class="section-help">Belgilangan vaqt kelganda server tekshiruvida mas’ul xodimning Telegramiga eslatma yuboriladi. Xodim botga ulangan bo‘lishi kerak.</p>
     <label>Aloqa va kelishuv izohi<textarea name="notes" maxlength="2000">${crmEscape(l.notes)}</textarea></label>
+    <details><summary>O‘zgarishlar tarixi</summary>${(l.history || []).map(e=>`<p>${crmStamp(e.at)} · ${crmEscape(e.by)} (${crmEscape(e.via)})<br>${crmEscape(crmStage(e.status))} · ${crmEscape(e.owner)} ${crmEscape(e.date)} ${crmEscape(e.time)} ${e.done?'✓':''}</p>`).join('') || 'Hali o‘zgarish yo‘q'}</details>
     <p id="crmDetailMessage" role="status"></p><button type="submit">Saqlash</button></form>`;
+  const fields = crmEl('crmDetailBody').querySelector('form').elements;
+  fields.followUpDate.onchange = fields.followUpTime.onchange = () => { fields.followUpDone.checked = false; };
   crmEl('crmDetail').showModal();
 });
 crmEl('crmDetailClose').addEventListener('click', () => crmEl('crmDetail').close());
@@ -2621,7 +2704,7 @@ crmEl('crmCheck').addEventListener('click', async () => {
 });
 async function crmSubmit(event, url, method) {
   event.preventDefault(); const form = event.target; const button = form.querySelector('button'); button.disabled = true;
-  try { await apiRequest(url, { method, body: JSON.stringify(Object.fromEntries(new FormData(form))) }); crmEl('crmMessage').textContent = 'Saqlandi'; if (form.id === 'crmForm') form.reset(); await loadCRM(); }
+  try { await apiRequest(url, { method, body: JSON.stringify(Object.fromEntries(new FormData(form))) }); crmEl('crmMessage').textContent = 'Saqlandi'; if (form.id === 'crmForm') { form.reset(); crmEl('crmChannelFilter').value='other'; crmQueue=0; } await loadCRM(); }
   catch(e) { crmEl('crmMessage').textContent = e.message; } finally { button.disabled = false; }
 }
 crmEl('crmForm').addEventListener('submit', e => crmSubmit(e, '/api/crm/leads', 'POST'));
@@ -2637,7 +2720,7 @@ async function loadCRMChannel() {
     for (const [key, saved] of Object.entries(data.secrets)) {
       form.elements[key].value = '';
       form.elements[key].placeholder = saved ? 'Saqlangan' : 'Kiritish kerak';
-      form.elements[key].required = !saved;
+      form.elements[key].required = !saved && !['META_ADS_TOKEN','META_CAPI_TOKEN'].includes(key);
     }
     crmEl('crmChannelStatus').textContent = data.missing.length ? 'Kanal sozlanmagan: ' + data.missing.join(', ') : 'Kanal sozlamalari saqlangan. Obuna va test lid bilan tekshiring.';
   } catch (e) { crmEl('crmChannelStatus').textContent = e.message; }
@@ -2658,3 +2741,380 @@ crmEl('crmSubscribe').addEventListener('click', async event => {
   } catch(e) { crmEl('crmChannelStatus').textContent = e.message; }
   finally { event.target.disabled = false; }
 });
+
+// --- Ads Manager, Portfolio, Smart Redirects & Public Showcase ---
+let publicConfig = { pixelId: '', contacts: {} };
+let publicPortfolioItems = [];
+let publicSelectedCategory = 'Barchasi';
+let pixelInitialized = false;
+
+function initMetaPixel(pixelId) {
+  if (!pixelId || pixelInitialized || !/^\d+$/.test(pixelId)) return;
+  pixelInitialized = true;
+  !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+  n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+  n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+  t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+  document,'script','https://connect.facebook.net/en_US/fbevents.js');
+  window.fbq('init', pixelId);
+  window.fbq('track', 'PageView');
+}
+
+function trackPixelEvent(name, params) {
+  try { if (typeof window.fbq === 'function') window.fbq('track', name, params || {}); } catch {}
+}
+
+function collectUtmParams() {
+  const qs = new URLSearchParams(window.location.search);
+  return {
+    utmSource: qs.get('utm_source') || '',
+    utmMedium: qs.get('utm_medium') || '',
+    utmCampaign: qs.get('utm_campaign') || '',
+    utmContent: qs.get('utm_content') || '',
+    utmTerm: qs.get('utm_term') || '',
+    fbclid: qs.get('fbclid') || '',
+    redirectSlug: qs.get('ref') || '',
+    landingUrl: window.location.href
+  };
+}
+
+function renderContactButtons(container, contacts) {
+  if (!container) return;
+  const items = [];
+  if (contacts?.telegram) items.push(`<a class="pub-chip-link" href="${crmEscape(contacts.telegram)}" target="_blank" rel="noopener noreferrer">Telegram orqali yozish</a>`);
+  if (contacts?.whatsapp) items.push(`<a class="pub-chip-link" href="${crmEscape(contacts.whatsapp)}" target="_blank" rel="noopener noreferrer">WhatsApp</a>`);
+  if (contacts?.phone) items.push(`<a class="pub-chip-link" href="tel:${crmEscape(contacts.phone.replace(/\s+/g, ''))}">Qo'ng'iroq: ${crmEscape(contacts.phone)}</a>`);
+  if (contacts?.instagram) items.push(`<a class="pub-chip-link" href="${crmEscape(contacts.instagram)}" target="_blank" rel="noopener noreferrer">Instagram</a>`);
+  container.innerHTML = items.join('');
+}
+
+function renderPublicPortfolio() {
+  const filtersEl = crmEl('pubPortfolioFilters');
+  const gridEl = crmEl('pubPortfolioGrid');
+  if (!filtersEl || !gridEl) return;
+  const cats = ['Barchasi', ...new Set(publicPortfolioItems.map(i => i.category).filter(Boolean))];
+  filtersEl.innerHTML = cats.map(c => `<button type="button" class="pub-filter-btn ${c === publicSelectedCategory ? 'active' : ''}" data-cat="${crmEscape(c)}">${crmEscape(c)}</button>`).join('');
+  const filtered = publicSelectedCategory === 'Barchasi' ? publicPortfolioItems : publicPortfolioItems.filter(i => i.category === publicSelectedCategory);
+  if (!filtered.length) {
+    gridEl.innerHTML = '<div class="card pub-empty">Hozircha qilingan ishlar yuklanmagan. Tez orada namunalar qo‘shiladi — quyida zayavka qoldirishingiz mumkin.</div>';
+    return;
+  }
+  gridEl.innerHTML = filtered.map(item => {
+    const cover = item.photos?.[0]?.url || 'assets/photo_2025-01-30_14-49-44.jpg';
+    return `<article class="card pub-work-card" data-work-id="${crmEscape(item.id)}">
+      <div class="pub-work-thumb"><img src="${crmEscape(cover)}" alt="${crmEscape(item.title)}" loading="lazy" /></div>
+      <div class="pub-work-body">
+        <span class="pub-work-cat">${crmEscape(item.category || 'Tashqi reklama')}</span>
+        <h3>${crmEscape(item.title)}</h3>
+        <p class="pub-work-meta">${[item.dimensions, item.material, item.priceText].filter(Boolean).map(crmEscape).join(' · ') || 'Batafsil ma’lumot va buyurtma'}</p>
+        <button type="button" class="pub-btn-secondary small-btn" data-open-work="${crmEscape(item.id)}">Ko‘rish va zayavka qoldirish</button>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+function openWorkDetail(workId) {
+  const item = publicPortfolioItems.find(w => w.id === workId);
+  const dialog = crmEl('workDetailDialog');
+  const body = crmEl('workDetailBody');
+  if (!item || !dialog || !body) return;
+  trackPixelEvent('ViewContent', { content_name: item.title, content_category: item.category });
+  const photos = item.photos?.length ? item.photos : [{ url: 'assets/photo_2025-01-30_14-49-44.jpg' }];
+  body.innerHTML = `<div class="work-detail-layout">
+    <div class="work-gallery">
+      <img id="workMainImg" class="work-main-img" src="${crmEscape(photos[0].url)}" alt="${crmEscape(item.title)}" />
+      ${photos.length > 1 ? `<div class="work-thumbs">${photos.map((p, idx) => `<button type="button" class="work-thumb-btn ${idx === 0 ? 'active' : ''}" data-src="${crmEscape(p.url)}"><img src="${crmEscape(p.url)}" alt="" /></button>`).join('')}</div>` : ''}
+    </div>
+    <div class="work-info">
+      <span class="pub-work-cat">${crmEscape(item.category || 'Tashqi reklama')}</span>
+      <h2>${crmEscape(item.title)}</h2>
+      <div class="work-specs">
+        ${item.dimensions ? `<div><strong>O‘lcham:</strong> ${crmEscape(item.dimensions)}</div>` : ''}
+        ${item.material ? `<div><strong>Material:</strong> ${crmEscape(item.material)}</div>` : ''}
+        ${item.priceText ? `<div><strong>Narx / muddat:</strong> ${crmEscape(item.priceText)}</div>` : ''}
+      </div>
+      ${item.description ? `<p class="work-desc">${crmEscape(item.description)}</p>` : ''}
+      <hr />
+      <h3>Shu ish bo‘yicha zayavka qoldirish</h3>
+      <form id="workLeadForm" class="form-grid" data-work-id="${crmEscape(item.id)}" data-work-title="${crmEscape(item.title)}">
+        <label>Ismingiz<input name="name" required maxlength="120" placeholder="Ismingiz"></label>
+        <label>Telefon raqamingiz<input name="phone" type="tel" required maxlength="40" placeholder="+998 90 123 45 67"></label>
+        <label>Izoh (ixtiyoriy)<input name="notes" maxlength="1000" placeholder="O‘lcham yoki savolingiz"></label>
+        <button type="submit" class="pub-btn-primary">Zayavka yuborish</button>
+      </form>
+      <p id="workLeadMsg" class="msg" role="status"></p>
+      <div id="workLeadNext" class="pub-contact-links hidden"></div>
+    </div>
+  </div>`;
+  dialog.showModal();
+}
+
+window.loadPublicSite = async function loadPublicSite() {
+  try {
+    const [cfgResp, portResp] = await Promise.all([
+      fetch('/api/crm/public-config').then(r => r.json()).catch(() => ({})),
+      fetch('/api/portfolio').then(r => r.json()).catch(() => ({ items: [] }))
+    ]);
+    publicConfig = cfgResp || { pixelId: '', contacts: {} };
+    initMetaPixel(publicConfig.pixelId);
+    renderContactButtons(crmEl('pubContactLinks'), publicConfig.contacts);
+    publicPortfolioItems = Array.isArray(portResp.items) ? portResp.items : [];
+    renderPublicPortfolio();
+    const qs = new URLSearchParams(window.location.search);
+    const serviceInput = crmEl('publicLeadForm')?.elements?.service;
+    if (serviceInput && qs.get('service') && !serviceInput.value) serviceInput.value = qs.get('service');
+    if (qs.get('work')) openWorkDetail(qs.get('work'));
+  } catch {}
+};
+
+crmEl('openStaffLogin')?.addEventListener('click', () => {
+  window.__showStaffLogin = true;
+  if (typeof showAuthMode === 'function') showAuthMode();
+});
+crmEl('backToPublicSite')?.addEventListener('click', () => {
+  window.__showStaffLogin = false;
+  if (typeof showAuthMode === 'function') showAuthMode();
+});
+crmEl('pubPortfolioFilters')?.addEventListener('click', e => {
+  const btn = e.target.closest('[data-cat]');
+  if (!btn) return;
+  publicSelectedCategory = btn.dataset.cat;
+  renderPublicPortfolio();
+});
+crmEl('pubPortfolioGrid')?.addEventListener('click', e => {
+  const card = e.target.closest('[data-work-id], [data-open-work]');
+  if (!card) return;
+  openWorkDetail(card.dataset.openWork || card.dataset.workId);
+});
+crmEl('workDetailClose')?.addEventListener('click', () => crmEl('workDetailDialog')?.close());
+crmEl('workDetailBody')?.addEventListener('click', e => {
+  const thumb = e.target.closest('.work-thumb-btn');
+  if (thumb) {
+    const main = crmEl('workMainImg');
+    if (main) main.src = thumb.dataset.src;
+    crmEl('workDetailBody').querySelectorAll('.work-thumb-btn').forEach(b => b.classList.toggle('active', b === thumb));
+  }
+});
+
+async function submitPublicLead(form, msgEl, nextEl, extra = {}) {
+  const btn = form.querySelector('button[type="submit"]');
+  if (btn) btn.disabled = true;
+  if (msgEl) { msgEl.textContent = 'Yuborilmoqda...'; msgEl.className = 'msg warn'; }
+  try {
+    const payload = { ...Object.fromEntries(new FormData(form)), ...collectUtmParams(), ...extra };
+    const r = await fetch('/api/crm/public-lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || 'Yuborib bo‘lmadi');
+    trackPixelEvent('Lead', { content_name: extra.workTitle || payload.service || 'Zayavka' });
+    form.reset();
+    if (msgEl) { msgEl.textContent = 'Rahmat! Zayavkangiz qabul qilindi, tez orada bog‘lanamiz.'; msgEl.className = 'msg ok'; }
+    if (nextEl) {
+      renderContactButtons(nextEl, publicConfig.contacts);
+      nextEl.classList.toggle('hidden', !nextEl.innerHTML);
+    }
+  } catch (err) {
+    if (msgEl) { msgEl.textContent = err.message; msgEl.className = 'msg err'; }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+crmEl('publicLeadForm')?.addEventListener('submit', e => {
+  e.preventDefault();
+  submitPublicLead(e.target, crmEl('publicLeadMsg'), crmEl('publicLeadNext'));
+});
+crmEl('workDetailBody')?.addEventListener('submit', e => {
+  if (e.target.id !== 'workLeadForm') return;
+  e.preventDefault();
+  submitPublicLead(e.target, crmEl('workLeadMsg'), crmEl('workLeadNext'), {
+    workId: e.target.dataset.workId,
+    workTitle: e.target.dataset.workTitle
+  });
+});
+
+// --- CRM Admin: Ads Manager, Portfolio & Redirects ---
+crmEl('crmLoadAds')?.addEventListener('click', async () => {
+  const box = crmEl('crmAdsBody');
+  box.textContent = 'Meta Ads Manager ma’lumotlari yuklanmoqda...';
+  try {
+    const data = await apiRequest('/api/crm/ads-summary');
+    while (data.next) {
+      const page = await apiRequest('/api/crm/ads-summary?after='+encodeURIComponent(data.next));
+      data.campaigns.push(...page.campaigns);
+      data.next = page.next;
+    }
+    if (!data.configured) {
+      box.textContent = 'Ads hisob ID (META_AD_ACCOUNT_ID) yoki Page Access Token sozlanmagan.';
+      return;
+    }
+    if (!data.campaigns?.length) {
+      box.textContent = `Hisob ${data.accountId}: faol kampaniya topilmadi.`;
+      return;
+    }
+    const counts = new Map();
+    for (const l of crmData.leads) if (l.channel==='paid' && l.campaignId) counts.set(l.campaignId,1+(counts.get(l.campaignId)||0));
+    box.innerHTML = `<div class="table-wrap"><table><thead><tr><th>Kampaniya</th><th>Holat</th><th>Sarflangan</th><th>Ko‘rishlar</th><th>Bosishlar</th><th>Meta · 30 kun</th><th>CRM · jami</th></tr></thead><tbody>${
+      data.campaigns.map(c => `<tr><td>${crmEscape(c.name)}</td><td>${crmEscape(c.status)}</td><td>$${crmEscape(c.spend)}</td><td>${crmEscape(c.impressions)}</td><td>${crmEscape(c.clicks)}</td><td><strong>${crmEscape(c.leads)}</strong></td><td><button type="button" data-campaign="${crmEscape(c.id)}" ${counts.has(c.id)?'':'disabled'}>${counts.get(c.id)||0} ta lid</button></td></tr>`).join('')
+    }</tbody></table></div>`;
+  } catch (e) { box.textContent = e.message; }
+});
+
+crmEl('crmAdsBody').onclick = event => {
+  const button = event.target.closest('[data-campaign]');
+  if (!button) return;
+  crmEl('crmChannelFilter').value='paid';
+  for (const key of ['crmAdSet','crmAd','crmSource','crmFilter','crmOwner','crmSearch','crmCalendar']) crmEl(key).value='';
+  crmQueue = 0;
+  updateAdFilters();
+  crmEl('crmCampaign').value=button.dataset.campaign;
+  renderCRM();
+  crmEl('crmInbox').scrollIntoView({block:'start'});
+};
+
+async function compressPortfolioFile(file) {
+  const dataUrl = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('Rasmni o‘qib bo‘lmadi'));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Rasm formati xato'));
+    el.src = dataUrl;
+  });
+  const maxSide = 1200;
+  const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(img.width * scale));
+  canvas.height = Math.max(1, Math.round(img.height * scale));
+  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.82);
+}
+
+async function loadCRMPortfolio() {
+  const list = crmEl('crmPortfolioList');
+  if (!list) return;
+  try {
+    const data = await apiRequest('/api/portfolio/all');
+    const items = data.items || [];
+    list.innerHTML = items.length ? items.map(item => `<div class="crm-portfolio-row">
+      <img src="${crmEscape(item.photos?.[0]?.url || 'assets/photo_2025-01-30_14-49-44.jpg')}" alt="" />
+      <div><strong>${crmEscape(item.title)}</strong><div class="section-help">${crmEscape(item.category)} ${item.dimensions ? '· ' + crmEscape(item.dimensions) : ''} ${item.priceText ? '· ' + crmEscape(item.priceText) : ''}</div></div>
+      <button type="button" class="danger small-btn" data-del-work="${crmEscape(item.id)}">O‘chirish</button>
+    </div>`).join('') : '<p class="section-help">Hozircha saytga ish qo‘shilmagan.</p>';
+  } catch (e) { list.textContent = e.message; }
+}
+
+crmEl('crmPortfolioForm')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const form = e.target;
+  const btn = form.querySelector('button[type="submit"]');
+  const msgEl = crmEl('crmPortfolioMsg');
+  btn.disabled = true;
+  msgEl.textContent = 'Rasmlar yuklanmoqda...';
+  try {
+    const files = [...(crmEl('pfPhotos')?.files || [])].slice(0, 6);
+    if (!files.length) throw new Error('Kamida 1 ta rasm tanlang.');
+    const photos = [];
+    for (const f of files) photos.push(await compressPortfolioFile(f));
+    const payload = { ...Object.fromEntries(new FormData(form)), photos };
+    await apiRequest('/api/portfolio', { method: 'POST', body: JSON.stringify(payload) });
+    form.reset();
+    msgEl.textContent = 'Saytga qo‘shildi!';
+    await loadCRMPortfolio();
+  } catch (err) { msgEl.textContent = err.message; }
+  finally { btn.disabled = false; }
+});
+
+crmEl('crmPortfolioList')?.addEventListener('click', async e => {
+  const btn = e.target.closest('[data-del-work]');
+  if (!btn) return;
+  btn.disabled = true;
+  try {
+    await apiRequest('/api/portfolio/' + encodeURIComponent(btn.dataset.delWork), { method: 'DELETE' });
+    await loadCRMPortfolio();
+  } catch (err) { crmEl('crmPortfolioMsg').textContent = err.message; btn.disabled = false; }
+});
+
+async function loadCRMRedirects() {
+  const list = crmEl('crmRedirectList');
+  if (!list) return;
+  try {
+    const data = await apiRequest('/api/redirects');
+    const rows = data.redirects || [];
+    list.innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr><th>Qisqa havola</th><th>Sarlavha</th><th>Manzil</th><th>Bosishlar</th><th></th></tr></thead><tbody>${
+      rows.map(r => {
+        const shortUrl = `${location.origin}/go/${r.slug}`;
+        return `<tr><td><code>${crmEscape(shortUrl)}</code></td><td>${crmEscape(r.title)}</td><td>${crmEscape(r.targetUrl || ('Sayt (' + (r.service || 'Zayavka') + ')'))}</td><td><strong>${r.clicks || 0}</strong></td><td><button type="button" class="ghost small-btn" data-copy-url="${crmEscape(shortUrl)}">Nusxa</button> <button type="button" class="danger small-btn" data-del-redir="${crmEscape(r.slug)}">O‘chirish</button></td></tr>`;
+      }).join('')
+    }</tbody></table></div>` : '<p class="section-help">Yo‘naltirish havolalari hali yaratilmagan.</p>';
+  } catch (e) { list.textContent = e.message; }
+}
+
+crmEl('crmRedirectForm')?.addEventListener('submit', async e => {
+  e.preventDefault();
+  const form = e.target;
+  const btn = form.querySelector('button[type="submit"]');
+  const msgEl = crmEl('crmRedirectMsg');
+  btn.disabled = true;
+  try {
+    const r = await apiRequest('/api/redirects', { method: 'POST', body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+    form.reset();
+    msgEl.textContent = `Tayyor: ${location.origin}/go/${r.redirect.slug}`;
+    await loadCRMRedirects();
+  } catch (err) { msgEl.textContent = err.message; }
+  finally { btn.disabled = false; }
+});
+
+crmEl('crmRedirectList')?.addEventListener('click', async e => {
+  const copyBtn = e.target.closest('[data-copy-url]');
+  if (copyBtn) {
+    navigator.clipboard?.writeText(copyBtn.dataset.copyUrl).catch(() => {});
+    crmEl('crmRedirectMsg').textContent = 'Havola nusxalandi: ' + copyBtn.dataset.copyUrl;
+    return;
+  }
+  const delBtn = e.target.closest('[data-del-redir]');
+  if (delBtn) {
+    delBtn.disabled = true;
+    try {
+      await apiRequest('/api/redirects/' + encodeURIComponent(delBtn.dataset.delRedir), { method: 'DELETE' });
+      await loadCRMRedirects();
+    } catch (err) { crmEl('crmRedirectMsg').textContent = err.message; delBtn.disabled = false; }
+  }
+});
+
+crmEl('crmImport').onclick = async event => {
+  const button = event.currentTarget, output = crmEl('crmChannelStatus');
+  button.disabled = true;
+  let added = 0;
+  async function pages(form,handle) {
+    let after = '';
+    do {
+      const batch = await apiRequest('/api/crm/import',{method:'POST',body:JSON.stringify({form,after})});
+      await handle(batch);
+      after = batch.next;
+    } while (after);
+  }
+  try {
+    output.textContent = 'Anketalar yuklanmoqda…';
+    await pages('',async batch=>{
+      for (const id of batch.forms) await pages(id,b=>{
+        added += b.added;
+        output.textContent = added+' ta yangi lid olindi…';
+      });
+    });
+    output.textContent = 'Import tugadi. Yangi lidlar soni: '+added;
+  } catch(e) { output.textContent = e.message; }
+  finally { button.disabled = false; await origLoadCRM(); }
+};
+const origLoadCRM = loadCRM;
+setInterval(()=>{
+  if (state.currentUser && !document.hidden && crmEl('crm').classList.contains('active') && !crmEl('crmDetail').open) origLoadCRM();
+},20000);
+loadCRM = async function() {
+  await origLoadCRM();
+  loadCRMPortfolio();
+  loadCRMRedirects();
+};

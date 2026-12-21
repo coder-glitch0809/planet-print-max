@@ -1,0 +1,39 @@
+PLANET PRINT | Target lidlarini CRMga ulash
+
+Bu yo‘riqnoma yangi versiya uchun. Yangi versiya allaqachon hostingda ishlayotgan bo‘lsa, 2-bo‘limdan boshlang. CRM xodimi lidlarni yuritadi. Kanalni superadmin, reklamani esa Meta hisobiga ruxsati bor mutaxassis ulaydi.
+
+1. Hostingga chiqarish — bir usulni tanlang
+
+Avval yangilangan loyiha fayllarini, jumladan site-funnel.js, crm.js, telegram-staff.js, crm-guide.txt va vercel.json ni yopiq Git repozitoriyga joylang. .env va firebase-config.json ni yuklamang.
+
+• Vercel. Mavjud loyihada Settings → Git orqali production tarmog‘ini tekshiring. Yangi loyiha uchun Add New → Project → Import. Framework — Other. Settings → Environment Variables bo‘limida quyidagi qiymatlarni kiriting. Deploy qiling. Sozlamalar o‘zgarsa, Redeploy qiling.
+• Render. New → Web Service → Git repozitoriy → Node. Build Command — npm ci, Start Command — npm start. Environment bo‘limini to‘ldiring va Deploy qiling. Daqiqalik eslatmalar uchun uxlamaydigan xizmatni tanlang.
+
+Server sozlamalari
+FIREBASE_SERVICE_ACCOUNT_BASE64 — shu Firebase loyihasining xizmat kaliti (Base64).
+JWT_SECRET — mavjud qiymatni saqlang.
+TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET — bot va webhook kalitlari.
+APP_PUBLIC_URL — asosiy HTTPS sayt manzili. CRON_SECRET — alohida maxfiy kalit. Kalitlarni chatga yubormang.
+
+Vercel’da mavjud jadval kuniga bir marta ishlaydi. Aniq vaqtli eslatmalar uchun rejalashtiruvchidan har daqiqada GET /api/cron/crm chaqiring. Authorization sarlavhasiga Bearer va bo‘shliqdan keyin CRON_SECRET qiymatini kiriting. Doimiy Node serveri buni o‘zi tekshiradi.
+
+2. Meta’ni birinchi marta ulash
+
+① Planet Print → CRM va Ads menejer → Kanallar. Meta App ID, App Secret, Facebook Page ID, Ads Manager hisob ID, Graph API versiyasi va Page Access Token kiriting. Verify Token uchun maxfiy qiymat tanlang. Saqlang.
+② Meta Business’da sahifa va reklama hisobiga kirishni, Leads Access ruxsatini tekshiring. Token ruxsatlarini tekshiring — leads_retrieval, ads_management, pages_read_engagement, pages_show_list, pages_manage_ads va webhook uchun pages_manage_metadata. Statistika ochilmasa, Ads uchun alohida ruxsatli token kiriting.
+③ Meta for Developers → ilova → Webhooks → Page. CRMdan Callback URL ni ko‘chiring. U /api/crm/meta/webhook bilan tugaydi. Ayni Verify Token bilan tasdiqlang va leadgen hodisasini yoqing.
+④ CRMda “Sahifani leadgen kanaliga ulash” → “Meta ulanishini tekshirish”. Oldingi anketalar uchun “Ads Manager · anketalardagi lidlarni sinxronlash”ni bosing.
+⑤ Ilova real lidlar uchun Live rejimida va tegishli ruxsatlar tasdiqlanganini tekshiring. Meta test vositasida sahifa va formani tanlab test lid yarating. CRM → Barcha manbalar orqali tekshiring. Reklama ID si yo‘q test lidi “Meta · manba aniqlanmagan” yoki organik bo‘limda bo‘lishi mumkin.
+https://developers.facebook.com/tools/lead-ads-testing/
+
+3. Har bir keyingi target
+
+Ads Manager → Create → Leads → Instant forms. Ulangan Facebook sahifasini va kerakli Instagram hisobini tanlang. Kampaniya, guruh va reklamaga farqli nom bering. Masalan, “Banner dekabr / Toshkent / Video 1”.
+
+Reklamada mavjud formani tanlang yoki ism va telefon so‘raladigan yangi forma yarating. Maxfiylik siyosati havolasini kiriting. Formani tekshiring va Publish qiling. Shu sahifada yangi kampaniya yoki forma uchun webhookni qayta ulash shart emas. Sahifa almashsa, 2-bo‘limni takrorlang. Tizim bir vaqtda bitta Page ID saqlaydi.
+
+4. Lidni kuzatish
+
+CRM → Target reklamasi → kampaniya → guruh → reklama. Haqiqiy birinchi lidning telefoni va manbasini tekshiring. Direct va sayt alohida manbalardir.
+
+Botga shaxsiy chatda /start → o‘z telefon raqamingizni yuboring. /crm orqali lidni toping. “Gaplashildi”, “Gaplashilmadi” yoki “Kutishda”ni bosing. “Qayta aloqa” uchun bot savoliga KK.OO.YYYY SS:DD shaklida javob bering. Vaqt Toshkent bo‘yicha.

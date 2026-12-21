@@ -14,6 +14,21 @@ function accountPermissions(user) {
   } catch { return []; }
 }
 
+function crmGuideChats(users,links) {
+  const eligible = users.filter(u=>u.role && u.role!=='client' && (u.role==='super_admin' || accountPermissions(u).includes('crm')));
+  const chats = new Set();
+  for (const u of eligible) {
+    const phone = normalizePhone(u.phone);
+    if (!phone || users.filter(p=>normalizePhone(p.phone)===phone).length!==1) continue;
+    const matches = links.filter(b=>b.accountId===u.id && b.phone===phone && /^[1-9]\d*$/.test(b.chatId) && String(b.userId)===String(b.chatId));
+    if (matches.length===1) chats.add(String(matches[0].chatId));
+  }
+  return {eligible:eligible.length,chats:[...chats]};
+}
+function crmGuideText() {
+  return fs.readFileSync(path.join(__dirname,'crm-guide.txt'),'utf8').trim();
+}
+
 const ROLE_NAMES = { worker: "Montajnik", designer: "Dizayner", manager: "Menejer", accountant: "Buxgalter", admin: "Admin", super_admin: "Superadmin", viewer: "Kuzatuvchi", client: "Mijoz" };
 // Xabar turi qaysi bo'lim ruxsatiga bog'liq.
 const CATEGORY_PERMISSION = { approved_designs: "designs", announcements: "settings" };
@@ -270,7 +285,7 @@ const CONTACT_KEYBOARD = {
   resize_keyboard: true, is_persistent: true
 };
 
-function createTelegramStaff({ app, authRequired, superAdminRequired, telegramApi, getFirestore, memoryStore, normalizeFinance }) {
+function createTelegramStaff({ app, crm, authRequired, superAdminRequired, telegramApi, getFirestore, memoryStore, normalizeFinance }) {
   const memoryBindings = new Map();
   let guideFileIds = null;
   let botUsername = "";
@@ -439,6 +454,12 @@ function createTelegramStaff({ app, authRequired, superAdminRequired, telegramAp
       }
     }
     await sendText(chatId, guideText(person));
+    if (person?.account) {
+      const ctx = await context();
+      if (crmGuideChats(ctx.users,ctx.live).chats.includes(String(chatId))) {
+        await telegramApi('sendMessage',{chat_id:chatId,text:crmGuideText(),protect_content:true,disable_web_page_preview:true});
+      }
+    }
   }
   async function personForTelegramUser(userId, ctx) {
     const binding = ctx.live.find(b => b.userId === String(userId));
@@ -461,6 +482,7 @@ function createTelegramStaff({ app, authRequired, superAdminRequired, telegramAp
         await sendText(member.chat.id, "👋 Planet Print boti guruhga qo'shildi. Ulash uchun /start yozing.");
         return res.json({ ok: true });
       }
+      if (crm && await handleCRM(req.body)) return res.json({ok:true});
       const message = req.body?.message;
       if (!message || message.from?.is_bot) return res.json({ ok: true });
       const text = String(message.text || "");
@@ -544,7 +566,7 @@ function createTelegramStaff({ app, authRequired, superAdminRequired, telegramAp
         const ctx = await context();
         const person = await personForTelegramUser(message.from.id, ctx);
         await reply(person
-          ? "Men faqat bildirishnoma yuboraman. Buyruqlar: /start, /qollanma, /chatid. Guruhni ulash uchun guruhda /guruh yozing."
+          ? "Buyruqlar: /crm, /start, /qollanma, /chatid. Guruhni ulash uchun guruhda /guruh yozing."
           : "Botdan foydalanish uchun pastdagi <b>📱 Telefon raqamni yuborish</b> tugmasini bosing.", person ? PRIVATE_KEYBOARD : CONTACT_KEYBOARD);
       }
       res.json({ ok: true });
@@ -596,7 +618,7 @@ function createTelegramStaff({ app, authRequired, superAdminRequired, telegramAp
 
   async function installWebhook(base) {
     const url = new URL("/api/telegram/webhook", base).href;
-    await telegramApi("setWebhook", { url, secret_token: webhookSecret(), allowed_updates: ["message", "my_chat_member"], drop_pending_updates: false });
+    await telegramApi("setWebhook", { url, secret_token: webhookSecret(), allowed_updates: ["message", "my_chat_member", "callback_query"], drop_pending_updates: false });
     await telegramApi("setMyCommands", { commands: BOT_COMMANDS }).catch(() => {});
     return url;
   }
@@ -613,7 +635,7 @@ function createTelegramStaff({ app, authRequired, superAdminRequired, telegramAp
     webhookCheck = (async () => {
       const expected = new URL("/api/telegram/webhook", base).href;
       const info = await telegramApi("getWebhookInfo", {});
-      if (info.url !== expected) {
+      if (info.url !== expected || (info.allowed_updates?.length && !info.allowed_updates.includes('callback_query'))) {
         await installWebhook(base);
         console.log("Telegram webhook o'rnatildi:", expected);
       } else {
@@ -980,20 +1002,124 @@ function createTelegramStaff({ app, authRequired, superAdminRequired, telegramAp
     } catch (error) { res.status(502).json({ error: error.message || "Hisobot yuborilmadi." }); }
   });
 
+  function crmButtons(id) {
+    const button = (text, action) => ({text,callback_data:'crm:'+action+':'+id});
+    return {inline_keyboard:[
+      [button('✅ Gaplashildi','yes'),button('📵 Gaplashilmadi','no')],
+      [button('⏳ Kutishda','wait'),button('📅 Qayta aloqa','date')]
+    ]};
+  }
+  async function handleCRM(update) {
+    const cb = update?.callback_query, msg = cb?.message || update?.message;
+    const from = cb?.from || msg?.from;
+    const match = cb ? /^crm:(yes|no|wait|date):([\w-]+)$/.exec(cb.data)
+      : msg?.reply_to_message?.from?.is_bot && /^CRM #([\w-]+)\n/.exec(msg.reply_to_message.text);
+    const command = !cb && /^\/crm(?:\s+(.+))?$/i.exec(String(msg?.text || '').trim());
+    if (!match && !command) return false;
+    const chat = msg?.chat;
+    const respond = text => cb ? telegramApi('answerCallbackQuery',{callback_query_id:cb.id,text,show_alert:true}) : sendText(chat.id,h(text));
+    if (chat?.type !== 'private' || chat.id !== from?.id || from.is_bot) {
+      if (cb) await respond('Shaxsiy chatdan foydalaning.');
+      return true;
+    }
+    const ctx = await context();
+    const actor = ctx.users.find(u => u.role !== 'client' && (u.role === 'super_admin' || accountPermissions(u).includes('crm')) &&
+      ctx.live.some(b => b.accountId === u.id && b.chatId === String(chat.id) && b.userId === String(from.id)));
+    if (!actor) { await respond('CRM uchun ruxsat kerak.'); return true; }
+    if (command) {
+      const query = (command[1] || '').toLowerCase();
+      const leads = (await crm.listLeads()).filter(l => (!l.ownerId || l.ownerId === actor.id || actor.role === 'super_admin') &&
+        !['Sotuv','Rad etildi'].includes(l.status) && [l.name,l.phone,l.source].join(' ').toLowerCase().includes(query));
+      await respond('Ochiq lidlar: '+leads.length+'. Oxirgi 5 tasi. Qidirish uchun /crm ism yoki /crm telefon yozing.');
+      for (const l of leads.slice(0,5)) {
+        await sendText(chat.id,h([l.name,l.phone,l.source,l.status,l.owner || 'Mas’ulsiz',
+          l.followUpDate && (l.followUpDate+' '+(l.followUpTime || '09:00')+(l.followUpDone?' ✓':''))].filter(Boolean).join(' · ')),crmButtons(l.id));
+      }
+      return true;
+    }
+    const id = cb ? match[2] : match[1];
+    if (cb && match[1] === 'date') {
+      await telegramApi('answerCallbackQuery',{callback_query_id:cb.id});
+      await sendText(chat.id,'CRM #'+id+'\nQayta aloqa sanasi va vaqtini yuboring (Toshkent). Masalan: 25.12.2026 14:30',{force_reply:true,input_field_placeholder:'KK.OO.YYYY SS:DD'});
+      return true;
+    }
+    const input = {};
+    if (cb) {
+      input.status = {yes:'Bog‘lanildi',no:'Gaplashilmadi',wait:'Kutishda'}[match[1]];
+      if (match[1] === 'yes') input.followUpDone = true;
+    } else {
+      const parts = /^(\d{2})\.(\d{2})\.(\d{4})\s+(\d\d:\d\d)$/.exec(String(msg.text || '').trim());
+      if (!parts || !(Date.parse(parts[3]+'-'+parts[2]+'-'+parts[1]+'T'+parts[4]+':00+05:00') > Date.now())) {
+        await respond('Kelajakdagi vaqtni KK.OO.YYYY SS:DD formatida avvalgi savolga javob qilib yuboring.'); return true;
+      }
+      input.followUpDate = parts[3]+'-'+parts[2]+'-'+parts[1];
+      input.followUpTime = parts[4];
+      input.followUpDone = false;
+    }
+    try {
+      const lead = await crm.updateLead(id,input,actor,true);
+      const summary = [lead.name,lead.status,lead.owner,lead.followUpDate && (lead.followUpDate+' '+lead.followUpTime+(lead.followUpDone?' ✓':''))].filter(Boolean).join(' · ');
+      if (cb) await respond(summary.slice(0,190));
+      else await sendText(chat.id,h(summary),crmButtons(id));
+    } catch(e) { await respond(e.publicMessage || 'Saqlashda xato. Qayta urinib ko‘ring.'); }
+    return true;
+  }
   async function crmEmployees() {
     const ctx = await context();
     return ctx.users.filter(u => u.role !== 'client' && (u.role === 'super_admin' || accountPermissions(u).includes('crm')))
       .map(u => ({ id: u.id, name: u.username, telegramConnected: ctx.live.some(b => b.accountId === u.id) }));
   }
-  async function sendCRMReminder(ownerId, text) {
+  async function sendCRMReminder(ownerId, text, id) {
     const ctx = await context();
     const user = ctx.users.find(u => u.id === ownerId && u.role !== 'client' && (u.role === 'super_admin' || accountPermissions(u).includes('crm')));
     const link = user && ctx.live.find(b => b.accountId === user.id);
     if (!link) throw Error('Masul xodim Telegramga ulanmagan');
-    await sendText(link.chatId, h(text));
+    await sendText(link.chatId, h(text), crmButtons(id));
   }
-  return { crmEmployees, sendCRMReminder, deliver, notifyChanges, finance, storageChat, ensureWebhook, sendDeadlineReminders, ensureDeadlineReminders,
+  async function sendCRMLeadNotification(lead) {
+    if (!process.env.TELEGRAM_BOT_TOKEN || !lead) return { sent: 0, failed: 0 };
+    const ctx = await context();
+    const recipients = ctx.users.filter(u => u.role !== "client" && (u.role === "super_admin" || accountPermissions(u).includes("crm")));
+    const chatIds = new Set();
+    for (const user of recipients) {
+      const link = ctx.live.find(b => b.accountId === user.id);
+      if (link?.chatId) chatIds.add(String(link.chatId));
+    }
+    const lines = [
+      "🔥 <b>Yangi lid (CRM)</b>",
+      `👤 Ism: <b>${h(lead.name || "Mijoz")}</b>`,
+      `📞 Telefon: <b>${h(lead.phone || "-")}</b>`,
+      `📌 Manba: ${h(lead.source || "Sayt")}`
+    ];
+    if (lead.workTitle || lead.service) lines.push(`🖼 Xizmat / Ish: <b>${h(lead.workTitle || lead.service)}</b>`);
+    if (lead.campaignName || lead.campaignId || lead.adName || lead.adId || lead.utmCampaign) {
+      lines.push(`📣 Reklama: ${h([lead.campaignName || lead.campaignId || lead.utmCampaign, lead.adSetName || lead.adSetId, lead.adName || lead.adId].filter(Boolean).join(" · "))}`);
+    }
+    if (lead.utmSource) lines.push(`🔗 UTM: ${h([lead.utmSource, lead.utmMedium].filter(Boolean).join(" / "))}`);
+    if (lead.notes) lines.push(`📝 Izoh: ${h(lead.notes)}`);
+    const text = lines.join("\n");
+    let sent = 0, failed = 0;
+    for (const chatId of chatIds) {
+      try { await sendText(chatId, text, crmButtons(lead.id)); sent++; }
+      catch (err) { failed++; console.error("CRM lead Telegram delivery failed:", err.message); }
+    }
+    return { sent, failed };
+  }
+  async function sendGuideToRole(roles = ["accountant"]) {
+    if (!process.env.TELEGRAM_BOT_TOKEN) return { sent: 0, failed: 0, reason: "token" };
+    const ctx = await context();
+    const targets = ctx.users.filter(u => roles.includes(u.role));
+    let sent = 0, failed = 0;
+    for (const user of targets) {
+      const link = ctx.live.find(b => b.accountId === user.id);
+      if (!link?.chatId) continue;
+      try { await sendGuide(link.chatId, await personForTelegramUser(link.userId, ctx)); sent++; }
+      catch (err) { failed++; console.error("Role guide failed:", err.message); }
+    }
+    return { sent, failed, totalTargets: targets.length };
+  }
+  return { crmEmployees, sendCRMReminder, sendCRMLeadNotification, sendGuideToRole, deliver, notifyChanges, finance, storageChat, ensureWebhook, sendDeadlineReminders, ensureDeadlineReminders,
     sendWeeklyReport, ensureWeeklyReport, deadlineProjects, escape: h, money };
 }
 
-module.exports = { normalizePhone, canReceive, completionTiming, weeklyReportText, createTelegramStaff };
+module.exports = { crmGuideChats, crmGuideText, normalizePhone, canReceive, completionTiming, weeklyReportText, createTelegramStaff };

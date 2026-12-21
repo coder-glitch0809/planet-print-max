@@ -13,8 +13,79 @@
 </head>
 <body>
   <div class="shell">
+    <section id="publicSite" class="public-site hidden">
+      <header class="pub-nav">
+        <div class="pub-brand">
+          <div class="logo-mark small"><img src="assets/photo_2025-01-30_14-49-44.jpg" alt="Planet Print logo" /></div>
+          <div>
+            <strong>Planet Print</strong>
+            <span>Tashqi reklama va poligrafiya</span>
+          </div>
+        </div>
+        <nav class="pub-links">
+          <a href="#portfolioSection">Qilingan ishlar</a>
+          <a href="#servicesSection">Xizmatlar</a>
+          <a href="#zayavka">Zayavka qoldirish</a>
+          <button type="button" id="openStaffLogin" class="ghost small-btn">Xodimlar kirishi</button>
+        </nav>
+      </header>
+
+      <div class="pub-hero card">
+        <div class="pub-hero-content">
+          <span class="secure-pill">Planet Print · Tezkor buyurtma</span>
+          <h1>Reklama, banner, hajmli harflar va brending — barchasi bir joyda</h1>
+          <p class="sub">Qilingan ishlarimiz bilan tanishing, o'zingizga yoqqan namunaning ichiga kirib ko'ring va shu yerning o'zida zayavka qoldiring — menejerimiz Telegram orqali darhol bog'lanadi.</p>
+          <div class="pub-cta-row">
+            <a href="#zayavka" class="pub-btn-primary">Zayavka qoldirish</a>
+            <a href="#portfolioSection" class="pub-btn-secondary">Qilingan ishlarni ko'rish</a>
+          </div>
+          <div id="pubContactLinks" class="pub-contact-links"></div>
+        </div>
+      </div>
+
+      <section id="servicesSection" class="pub-section">
+        <h2 class="section-title">Asosiy yo'nalishlar</h2>
+        <div class="pub-services-grid">
+          <div class="card pub-service-card"><h3>Tashqi reklama &amp; Hajmli harflar</h3><p>Yorug'likli va yorug'liksiz harflar, svetovoy korob, fasad bezaklari.</p></div>
+          <div class="card pub-service-card"><h3>Banner &amp; Arakal</h3><p>Katta formatli chop etish, oyna va vitrina bezaklari, montaj xizmati.</p></div>
+          <div class="card pub-service-card"><h3>Ichki navigatsiya &amp; Brending</h3><p>Ofis tablichkalari, stendlar, korporativ uslub va dizayn.</p></div>
+        </div>
+      </section>
+
+      <section id="portfolioSection" class="pub-section">
+        <div class="pub-section-head">
+          <div>
+            <h2 class="section-title">Qilingan ishlar</h2>
+            <p class="section-help">Istalgan ish ustiga bosing — batafsil rasmlari, o'lchamlari va shu ish bo'yicha zayavka qoldirish oynasi ochiladi.</p>
+          </div>
+          <div id="pubPortfolioFilters" class="pub-filters"></div>
+        </div>
+        <div id="pubPortfolioGrid" class="pub-portfolio-grid"></div>
+      </section>
+
+      <section id="zayavka" class="pub-section card pub-zayavka">
+        <h2 class="section-title">Zayavka qoldirish</h2>
+        <p class="section-help">Ma'lumotingizni qoldiring — so'rovingiz to'g'ridan-to'g'ri CRM va Telegram botimizga tushadi.</p>
+        <form id="publicLeadForm" class="crm-grid">
+          <label>Ismingiz<input name="name" required maxlength="120" placeholder="Masalan: Sardor"></label>
+          <label>Telefon raqamingiz<input name="phone" type="tel" required maxlength="40" placeholder="+998 90 123 45 67"></label>
+          <label>Xizmat turi<input name="service" maxlength="160" placeholder="Banner, harf, arakal..."></label>
+          <label>Izoh / o'lcham (ixtiyoriy)<input name="notes" maxlength="1000" placeholder="O'lcham yoki manzil"></label>
+          <button type="submit" class="pub-btn-primary">Zayavka yuborish</button>
+        </form>
+        <p id="publicLeadMsg" class="msg" role="status" aria-live="polite"></p>
+        <div id="publicLeadNext" class="pub-contact-links hidden"></div>
+      </section>
+
+      <dialog id="workDetailDialog" class="crm-dialog work-dialog">
+        <button type="button" id="workDetailClose" class="ghost">Yopish ✕</button>
+        <div id="workDetailBody"></div>
+      </dialog>
+    </section>
+
     <section id="authSection" class="auth-wrap">
       <div class="auth-stack">
+        <div style="margin-bottom:8px;"><button type="button" id="backToPublicSite" class="ghost small-btn hidden">← Saytga qaytish</button></div>
         <div class="brand-head">
           <div class="logo-mark" aria-label="Planet Print logo">
             <img src="assets/photo_2025-01-30_14-49-44.jpg" alt="Planet Print logo" /></div>
@@ -128,9 +199,9 @@
         <div class="card panel">
           <h2>CRM va Ads menejer</h2>
           <p>Reklamadan kelgan lidlar, mijozlar bilan aloqa va sotuv holati.</p>
-          <p id="crmConnection" role="status">Ulanish holati yuklanmoqda?</p>
+          <p id="crmConnection" role="status">Ulanish holati yuklanmoqda…</p>
           <button type="button" id="crmCheck">Meta ulanishini tekshirish</button>
-          <a href="https://adsmanager.facebook.com/" target="_blank" rel="noopener noreferrer">Meta Ads Manager ?</a>
+          <a href="https://adsmanager.facebook.com/" target="_blank" rel="noopener noreferrer">Meta Ads Manager ↗</a>
           <button type="button" id="crmRefresh">Yangilash</button>
           <p id="crmMessage" role="status"></p>
           <details id="crmChannel" class="hidden">
@@ -139,12 +210,20 @@
             <p id="crmChannelStatus" role="status"></p>
             <form id="crmChannelForm" class="crm-grid" autocomplete="off">
               <label>Meta App ID<input name="META_APP_ID" inputmode="numeric" required></label>
+              <label>Instagram professional hisob ID<input name="META_INSTAGRAM_ID" inputmode="numeric" placeholder="Direct va izohlar uchun"></label>
               <label>Facebook Page ID<input name="META_PAGE_ID" inputmode="numeric" required></label>
               <label>Graph API versiyasi<input name="META_GRAPH_VERSION" placeholder="v27.0" required></label>
-              <label>Ads hisob ID (ixtiyoriy)<input name="META_AD_ACCOUNT_ID"></label>
+              <label>Ads Manager hisob ID<input name="META_AD_ACCOUNT_ID" placeholder="123456789"></label>
+              <label>Ads statistikasi uchun Access Token (ixtiyoriy)<input type="password" name="META_ADS_TOKEN" autocomplete="new-password"></label>
+              <label>Meta Pixel ID (ixtiyoriy)<input name="META_PIXEL_ID" inputmode="numeric" placeholder="Pixel ID"></label>
               <label>App Secret<input type="password" name="META_APP_SECRET" autocomplete="new-password"></label>
               <label>Page Access Token<input type="password" name="META_PAGE_TOKEN" autocomplete="new-password"></label>
               <label>Webhook Verify Token<input type="password" name="META_VERIFY_TOKEN" autocomplete="new-password"></label>
+              <label>Conversions API Token (ixtiyoriy)<input type="password" name="META_CAPI_TOKEN" autocomplete="new-password"></label>
+              <label>Sayt Telegram havolasi<input name="SITE_TELEGRAM_URL" placeholder="https://t.me/..."></label>
+              <label>Sayt WhatsApp havolasi<input name="SITE_WHATSAPP_URL" placeholder="https://wa.me/998..."></label>
+              <label>Sayt telefon raqami<input name="SITE_PHONE" placeholder="+998901234567"></label>
+              <label>Sayt Instagram havolasi<input name="SITE_INSTAGRAM_URL" placeholder="https://instagram.com/..."></label>
               <button type="submit">Kanalni saqlash</button>
             </form>
             <p>Saqlangan maxfiy maydonni bo‘sh qoldirsangiz, avvalgi qiymat saqlanadi.</p>
@@ -155,24 +234,77 @@
               <li>Meta ilovasida Webhooks → Page bo‘limiga ushbu Callback URL va ayni Verify Tokenni kiriting: <code id="crmCallback"></code>. leadgen hodisasini tanlang.</li>
               <li>Quyidagi tugma bilan sahifani ulang, keyin “Meta ulanishini tekshirish”ni bosing va test lid yuboring.</li>
             </ol>
+            <p>Direct va izohlar uchun Instagram hisob ID sini kiriting. Meta ilovasida Instagram uchun ham yuqoridagi URL va Verify Token bilan messages va comments hodisalariga obuna bo‘ling.</p>
+            <button type="button" id="crmImport">Ads Manager · anketalardagi lidlarni sinxronlash</button>
             <button id="crmSubscribe" type="button">Sahifani leadgen kanaliga ulash</button>
           </details>
         </div>
         <div class="card panel">
-          <h3>Lid qo?shish</h3>
+          <h3 id="crmInbox">Ads Manager · lidlar va qayta aloqa</h3>
+          <div class="crm-controls">
+            <label>Lidlar<select id="crmChannelFilter"><option value="paid">Target reklamasi</option><option value="unknown">Meta · manba aniqlanmagan</option><option value="organic">Meta · organik</option><option value="other">Sayt, Direct va boshqa</option><option value="">Barcha manbalar</option></select></label>
+            <label>Kampaniya<select id="crmCampaign"></select></label>
+            <label>Reklama guruhi<select id="crmAdSet"></select></label>
+            <label>Reklama<select id="crmAd"></select></label>
+          </div>
+          <div id="crmQueues" class="crm-queues"></div>
+          <details><summary>+ Lid qo‘shish</summary>
           <form id="crmForm" class="crm-controls">
             <label>Ism<input name="name" required maxlength="120"></label>
             <label>Telefon<input name="phone" type="tel" required maxlength="40"></label>
-            <button type="submit">Qo?shish</button>
-          </form>
+            <button type="submit">Qo‘shish</button>
+          </form></details>
           <div class="crm-controls">
             <label>Qidiruv<input id="crmSearch" placeholder="Ism, telefon yoki reklama ID"></label>
+            <label>Mas’ul<select id="crmOwner"></select></label>
+            <label>Manba<select id="crmSource"></select></label>
             <label>Holat<select id="crmFilter"><option value="">Barchasi</option></select></label>
           </div>
           <div class="crm-controls"><label>Qayta bog‘lanish kalendari<input type="date" id="crmCalendar"></label><button type="button" id="crmCalendarClear">Barcha sanalar</button></div>
           <p id="crmDue" class="crm-notice" role="status"></p>
           <p id="crmCount"></p><div id="crmLeads" class="crm-board"></div>
           <dialog id="crmDetail" class="crm-dialog"><button type="button" id="crmDetailClose" class="ghost">Yopish ✕</button><div id="crmDetailBody"></div></dialog>
+        </div>
+        <div class="card panel">
+          <div class="section-heading">
+            <div>
+              <h3>Meta Ads Manager kampaniyalari</h3>
+              <p class="section-help">Ads Manager statistikasi oxirgi 30 kunni qamrab oladi. CRM ustunida shu kampaniyadan saqlangan barcha target lidlar ko‘rsatiladi.</p>
+            </div>
+            <button type="button" id="crmLoadAds" class="ghost small-btn">Ads statistikasini yuklash</button>
+          </div>
+          <div id="crmAdsBody" class="section-help">Statistikani ko‘rish uchun tugmani bosing.</div>
+        </div>
+        <div class="card panel">
+          <h3>Qilingan ishlar (Sayt portfoliosi)</h3>
+          <p class="section-help">Bu yerga qo‘shilgan ishlar asosiy saytda ko‘rinadi — mijozlar ichiga kirib rasmlarni ko‘rib, o‘sha yerning o‘zida zayavka qoldira oladi.</p>
+          <form id="crmPortfolioForm" class="crm-grid">
+            <label>Ish nomi<input name="title" required maxlength="140" placeholder="Masalan: Dorixona uchun hajmli harflar"></label>
+            <label>Kategoriya<input name="category" maxlength="60" value="Tashqi reklama" placeholder="Banner, Harflar, Arakal..."></label>
+            <label>O‘lcham<input name="dimensions" maxlength="120" placeholder="4x1.2 m"></label>
+            <label>Material<input name="material" maxlength="120" placeholder="Akril + LED"></label>
+            <label>Narx / muddat (ixtiyoriy)<input name="priceText" maxlength="80" placeholder="3 500 000 so'm / 3 kun"></label>
+            <label>Rasmlar (1–6 ta)<input id="pfPhotos" type="file" accept="image/jpeg,image/png,image/webp" multiple required></label>
+            <label style="grid-column:1/-1;">Tavsif<textarea name="description" maxlength="2000" placeholder="Ish haqida qisqacha ma'lumot..."></textarea></label>
+            <button type="submit">Saytga qo‘shish</button>
+          </form>
+          <p id="crmPortfolioMsg" role="status"></p>
+          <div id="crmPortfolioList" class="crm-portfolio-list"></div>
+        </div>
+        <div class="card panel">
+          <h3>Mijozlarni yo‘naltirish havolalari (/go/...)</h3>
+          <p class="section-help">Meta Ads reklamasida shu qisqa havolalarni ishlating — mijoz saytga, kerakli xizmatga yoki Telegramga yo‘naltiriladi va bosishlar soni hisoblanadi.</p>
+          <form id="crmRedirectForm" class="crm-grid">
+            <label>Qisqa nom (slug)<input name="slug" required maxlength="60" placeholder="banner-aksiya"></label>
+            <label>Sarlavha<input name="title" maxlength="120" placeholder="Banner reklamasi"></label>
+            <label>Yo‘naltirish manzili (ixtiyoriy)<input name="targetUrl" maxlength="600" placeholder="/#zayavka yoki https://t.me/..."></label>
+            <label>Xizmat nomi<input name="service" maxlength="120" placeholder="Banner"></label>
+            <label>UTM Source<input name="utmSource" maxlength="80" value="meta"></label>
+            <label>UTM Campaign<input name="utmCampaign" maxlength="120" placeholder="banner_2026"></label>
+            <button type="submit">Havola yaratish</button>
+          </form>
+          <p id="crmRedirectMsg" role="status"></p>
+          <div id="crmRedirectList" class="crm-redirect-list"></div>
         </div>
       </section>
       <section id="dashboard" class="page active">

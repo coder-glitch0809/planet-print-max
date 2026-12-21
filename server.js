@@ -783,8 +783,38 @@ function sanitizeText(text, max = 120) {
 }
 
 app.use(express.json({ limit: "8mb", verify: (req, _res, buf) => { if (req.originalUrl.startsWith("/api/crm/meta/webhook")) req.rawBody = buf; } }));
+app.use('/api/crm', async (_req,_res,next) => { await dbReady; next(); });
 const crm = require("./crm")(app, { authRequired, canAccess, getDb: () => firestore, memoryAllowed: MEMORY_WRITES_ALLOWED, encryptionSecret: JWT_SECRET,
-  getEmployees: () => telegramStaff.crmEmployees(), sendReminder: (id, text) => telegramStaff.sendCRMReminder(id, text) });
+  getEmployees: () => telegramStaff.crmEmployees(), sendReminder: (...args) => telegramStaff.sendCRMReminder(...args),
+  notifyLead: lead => telegramStaff.sendCRMLeadNotification(lead) });
+app.use(["/go", "/y"], async (_req, _res, next) => { await dbReady; next(); });
+require("./site-funnel")(app, {
+  authRequired,
+  canAccess,
+  getDb: () => firestore,
+  memoryAllowed: MEMORY_WRITES_ALLOWED,
+  uploadPhoto: async (dataUrl, userId) => {
+    if (!process.env.TELEGRAM_BOT_TOKEN) return "";
+    const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ""));
+    if (!match) return "";
+    const image = Buffer.from(match[2], "base64");
+    const form = new FormData();
+    form.set("chat_id", await telegramStaff.storageChat(userId));
+    form.set("photo", new Blob([image], { type: `image/${match[1]}` }), `portfolio-${crypto.randomUUID()}.${match[1]}`);
+    form.set("caption", "🖼 Planet Print | Qilingan ishlar (Portfolio)");
+    const sent = await telegramApi("sendPhoto", form, true);
+    return sent.photo?.at(-1)?.file_id || "";
+  },
+  streamTelegramPhoto: async (fileId, res) => {
+    const file = await telegramApi("getFile", { file_id: fileId });
+    if (!file.file_path) return res.sendStatus(404);
+    const response = await fetch(`https://api.telegram.org/file/bot${telegramToken()}/${file.file_path}`, { signal: AbortSignal.timeout(20000) });
+    if (!response.ok) return res.sendStatus(502);
+    res.type(path.extname(file.file_path).slice(1) || "jpeg");
+    res.set("Cache-Control", "public, max-age=3600");
+    res.send(Buffer.from(await response.arrayBuffer()));
+  }
+});
 app.use("/assets", express.static(path.join(__dirname, "assets")));
 app.get("/styles.css", (_req, res) => res.sendFile(path.join(__dirname, "styles.css")));
 app.get("/app.js", (_req, res) => res.sendFile(path.join(__dirname, "app.js")));
@@ -919,7 +949,7 @@ app.get("/api/health", (_req, res) => {
 });
 
 const { normalizePhone, createTelegramStaff } = require("./telegram-staff");
-const telegramStaff = createTelegramStaff({ app, authRequired, superAdminRequired, telegramApi,
+const telegramStaff = createTelegramStaff({ app, crm, authRequired, superAdminRequired, telegramApi,
   getFirestore: () => firestore, memoryStore, normalizeFinance });
 
 app.post("/api/telegram/upload-photo", authRequired, async (req, res) => {
@@ -986,6 +1016,10 @@ app.post("/api/telegram/send-design", authRequired, async (req, res) => {
 
 // Vercel Cron har kuni chaqiradi (vercel.json). CRON_SECRET berilgan bo'lsa, faqat Vercel chaqira oladi.
 // Takroriy chaqiruv xavfsiz: eslatma kuniga, haftalik hisobot haftasiga bir martadan ortiq yuborilmaydi.
+app.get("/api/cron/crm", async (req,res) => {
+  if (!process.env.CRON_SECRET || req.get("authorization") !== 'Bearer '+process.env.CRON_SECRET) return res.sendStatus(401);
+  try { res.json(await crm.sendReminders()); } catch { res.sendStatus(503); }
+});
 app.get("/api/cron/deadlines", async (req, res) => {
   const secret = String(process.env.CRON_SECRET || "");
   if (secret && req.get("authorization") !== `Bearer ${secret}`) return res.sendStatus(401);
@@ -1473,6 +1507,7 @@ app.get("*", (_req, res) => {
 if (require.main === module) {
   dbReady
   .then(() => {
+    setInterval(() => crm.sendReminders().catch(err => console.error('CRM reminders:',err.message)),60000).unref();
     app.listen(PORT, () => {
       console.log(`✅ Planet Print server is live on port ${PORT}`);
     });

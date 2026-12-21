@@ -1,12 +1,13 @@
 const crypto = require('crypto');
-module.exports = function registerCRM(app, { authRequired, canAccess, getDb, memoryAllowed, encryptionSecret, getEmployees = async () => [], sendReminder }) {
+module.exports = function registerCRM(app, { authRequired, canAccess, getDb, memoryAllowed, encryptionSecret, getEmployees = async () => [], sendReminder, notifyLead }) {
   const memory = new Map();
-  const statuses = ['Yangi', 'Bog‘lanildi', 'Taklif yuborildi', 'Sotuv', 'Rad etildi'];
+  const statuses = ['Yangi', 'Gaplashilmadi', 'Kutishda', 'Bog‘lanildi', 'Taklif yuborildi', 'Sotuv', 'Rad etildi'];
   const context = new (require('async_hooks').AsyncLocalStorage)();
   const env = () => context.getStore() || process.env;
-  const keys = ['META_APP_ID','META_APP_SECRET','META_PAGE_ID','META_PAGE_TOKEN','META_VERIFY_TOKEN','META_GRAPH_VERSION','META_AD_ACCOUNT_ID'];
-  const required = keys.filter(k => k !== 'META_AD_ACCOUNT_ID');
-  const secretKeys = ['META_APP_SECRET','META_PAGE_TOKEN','META_VERIFY_TOKEN'];
+  const required = ['META_APP_ID','META_APP_SECRET','META_PAGE_ID','META_PAGE_TOKEN','META_VERIFY_TOKEN','META_GRAPH_VERSION'];
+  const optionalKeys = ['META_ADS_TOKEN','META_INSTAGRAM_ID','META_AD_ACCOUNT_ID','META_PIXEL_ID','META_CAPI_TOKEN','SITE_TELEGRAM_URL','SITE_WHATSAPP_URL','SITE_PHONE','SITE_INSTAGRAM_URL'];
+  const keys = [...required, ...optionalKeys];
+  const secretKeys = ['META_ADS_TOKEN','META_APP_SECRET','META_PAGE_TOKEN','META_VERIFY_TOKEN','META_CAPI_TOKEN'];
   const cipherKey = () => {
     if (!encryptionSecret) throw Error('Encryption unavailable');
     return crypto.createHash('sha256').update(encryptionSecret).digest();
@@ -40,6 +41,8 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     const db = getDb();
     if (!db) fail('Kanalni saqlash uchun Firebase bazasi ulangan bo‘lishi kerak.',503);
     const values = Object.fromEntries(keys.map(k => [k, String(req.body[k] || env()[k] || '').trim()]));
+    if (values.META_AD_ACCOUNT_ID && !/^(act_)?\d+$/.test(values.META_AD_ACCOUNT_ID)) fail('Ads hisob ID noto‘g‘ri.');
+    if (values.META_INSTAGRAM_ID && !/^\d{1,24}$/.test(values.META_INSTAGRAM_ID)) fail('Instagram ID raqam bo‘lishi kerak.');
     if (required.some(k => !values[k])) fail('Majburiy maydonlarni to‘ldiring: ' + required.filter(k => !values[k]).join(', '));
     if (!/^v\d+\.\d+$/.test(values.META_GRAPH_VERSION)) fail('API versiyasi v27.0 kabi formatda bo‘lishi kerak.');
     if (!['META_APP_ID','META_PAGE_ID'].every(k => /^\d+$/.test(values[k]))) fail('App ID va Page ID faqat raqamlardan iborat bo‘lsin.');
@@ -49,13 +52,14 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
   }));
   const collection = () => { const db = getDb(); if (!db && !memoryAllowed) throw Error('Database unavailable'); return db?.collection('crm_leads'); };
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year:'numeric',month:'2-digit',day:'2-digit' }).format(new Date());
+  const timeNow = () => new Date(Date.now()+18000000).toISOString().slice(11,16);
   const claims = new Set();
   async function sendReminders() {
     const col = collection(), day = today();
-    const leads = col ? (await col.where('followUpDate', '<=', day).get()).docs.map(d => ({...d.data(),id:d.id})) : [...memory.values()];
+    const leads = col ? (await col.where('followUpDate', '>', '').where('followUpDate', '<=', day).get()).docs.map(d => ({...d.data(),id:d.id})) : [...memory.values()];
     let sent = 0, failed = 0;
     for (const lead of leads) {
-      if (!lead.followUpDate || lead.followUpDate > day || !lead.ownerId || lead.followUpDone || ['Sotuv','Rad etildi'].includes(lead.status)) continue;
+      if (!lead.followUpDate || lead.followUpDate > day || (lead.followUpDate === day && (lead.followUpTime || '09:00') > timeNow()) || !lead.ownerId || lead.followUpDone || ['Sotuv','Rad etildi'].includes(lead.status)) continue;
       const key = crypto.createHash('sha256').update([lead.id,lead.ownerId,lead.followUpDate,lead.followUpVersion || ''].join('|')).digest('hex');
       const ref = getDb()?.collection('crm_reminders').doc(key);
       try {
@@ -63,7 +67,7 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
         else { if (claims.has(key)) continue; claims.add(key); }
         try {
           if (!sendReminder) throw Error('Telegram unavailable');
-          await sendReminder(lead.ownerId, `CRM: qayta bog‘lanish\n${lead.name}\nTelefon: ${lead.phone || '-'}\nSana: ${lead.followUpDate}\n${lead.notes || ''}`);
+          await sendReminder(lead.ownerId, `CRM: qayta bog‘lanish\n${lead.name}\nTelefon: ${lead.phone || '-'}\nSana: ${lead.followUpDate} ${lead.followUpTime || '09:00'}\n${lead.notes || ''}`, lead.id);
           sent++;
         } catch(e) { if (ref) await ref.delete(); else claims.delete(key); throw e; }
       } catch { failed++; }
@@ -77,12 +81,14 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       else await col.doc(id).update(value);
     } else if (!create || !memory.has(id)) memory.set(id, { ...memory.get(id), ...value });
   }
-  async function graph(id, fields, subscribe = false) {
+  async function graph(id, fields, subscribe = false, edge = '', after = '') {
     const missing = required.filter(k => !env()[k]);
     if (missing.length) fail('Meta kanali sozlanmagan. Yetishmayapti: ' + missing.join(', '));
     if (!/^v\d+\.\d+$/.test(env().META_GRAPH_VERSION || '')) fail('Meta Graph API versiyasi noto‘g‘ri.');
-    const url = new URL(`https://graph.facebook.com/${env().META_GRAPH_VERSION}/${encodeURIComponent(id)}${subscribe ? '/subscribed_apps' : ''}`);
+    const url = new URL(`https://graph.facebook.com/${env().META_GRAPH_VERSION}/${encodeURIComponent(id)}${subscribe ? '/subscribed_apps' : edge}`);
     url.searchParams.set('fields', fields);
+    if (edge) url.searchParams.set('limit','50');
+    if (after) url.searchParams.set('after',after);
     const response = await fetch(url, { method: subscribe ? 'POST' : 'GET', headers: { Authorization: `Bearer ${env().META_PAGE_TOKEN}`, ...(subscribe ? {'Content-Type':'application/x-www-form-urlencoded'} : {}) }, ...(subscribe ? { body: 'subscribed_fields=leadgen' } : {}), signal: AbortSignal.timeout(10000) });
     const data = await response.json();
     if (!response.ok || data.error) {
@@ -96,11 +102,25 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     if (!result.success) fail('Meta obunani tasdiqlamadi.',502);
     res.json({ ok: true });
   }));
-  app.get('/api/crm', authRequired, guard, wrap(async (_req, res) => {
+  async function listLeads() {
     const col = collection();
-    const leads = col ? (await col.orderBy('createdAt', 'desc').limit(500).get()).docs.map(d => ({ ...d.data(), id: d.id })) : [...memory.values()].sort((a,b) => b.createdAt.localeCompare(a.createdAt));
+    const leads = col ? (await col.orderBy('createdAt', 'desc').get()).docs.map(d => ({ ...d.data(), id: d.id })) : [...memory.values()].sort((a,b) => b.createdAt.localeCompare(a.createdAt));
+    return col ? leads : leads.map(l=>({...l}));
+  }
+  let checkedAt = 0;
+  app.get('/api/crm', authRequired, guard, wrap(async (_req, res) => {
+    const leads = await listLeads();
+    if (Date.now()-checkedAt>55000 && leads.some(l=>l.followUpDate && !l.followUpDone && l.followUpDate<=today() && !['Sotuv','Rad etildi'].includes(l.status))) {
+      checkedAt = Date.now();
+      await sendReminders().catch(()=>{});
+    }
     const employees = await getEmployees();
-    res.json({ leads, statuses, employees, today: today(), configured: required.every(k => !!env()[k]), pageId: env().META_PAGE_ID || '', accountId: env().META_AD_ACCOUNT_ID || '' });
+    for (const l of leads) {
+      if (!l.id.startsWith('meta-')) l.channel = 'other';
+      else if (l.organic === true) l.channel = 'organic';
+      else l.channel = l.organic === false || l.adId || l.campaignId || l.adSetId ? 'paid' : 'unknown';
+    }
+    res.json({ leads, statuses, employees, today: today(), time: timeNow(), configured: required.every(k => !!env()[k]), pageId: env().META_PAGE_ID || '', accountId: env().META_AD_ACCOUNT_ID || '' });
   }));
   app.post('/api/crm/check', authRequired, guard, wrap(async (_req, res) => {
     const page = await graph(env().META_PAGE_ID, 'id,name,subscribed_apps{id,subscribed_fields}');
@@ -111,26 +131,215 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     const name = String(req.body.name || '').trim().slice(0,120), phone = String(req.body.phone || '').trim().slice(0,40);
     if (!name || !phone) return res.status(400).json({ error: 'Ism va telefon kerak' });
     const id = crypto.randomUUID();
-    await save(id, { id, name, phone, status: statuses[0], source: 'Qo‘lda', notes: '', owner: '', createdAt: new Date().toISOString() }, true);
+    const leadDoc = { id, name, phone, status: statuses[0], source: 'Qo‘lda', notes: String(req.body.notes || '').trim().slice(0, 1000), owner: '', createdAt: new Date().toISOString() };
+    await save(id, leadDoc, true);
+    if (notifyLead) await notifyLead(leadDoc).catch(() => {});
     res.status(201).json({ id });
   }));
-  app.patch('/api/crm/leads/:id', authRequired, guard, wrap(async (req, res) => {
-    if (!/^[\w-]{1,100}$/.test(req.params.id) || !statuses.includes(req.body.status)) return res.status(400).json({ error: 'Noto‘g‘ri lid yoki holat' });
-    const col = collection();
-    if (col ? !(await col.doc(req.params.id).get()).exists : !memory.has(req.params.id)) return res.status(404).json({ error: 'Lid topilmadi' });
-    const current = col ? (await col.doc(req.params.id).get()).data() : memory.get(req.params.id);
-    const ownerId = String(req.body.ownerId ?? current.ownerId ?? '');
-    const followUpDate = String(req.body.followUpDate ?? current.followUpDate ?? '');
-    const employee = ownerId ? (await getEmployees()).find(u => u.id === ownerId) : null;
-    if (ownerId && !employee) fail('Mas’ul xodim topilmadi yoki CRM ruxsati yo‘q.');
-    if (followUpDate && (!/^\d{4}-\d{2}-\d{2}$/.test(followUpDate) || !Number.isFinite(Date.parse(followUpDate)) || new Date(followUpDate).toISOString().slice(0,10) !== followUpDate)) fail('Qayta bog‘lanish sanasi noto‘g‘ri.');
-    if (followUpDate && !ownerId) fail('Eslatma uchun mas’ul xodimni tanlang.');
-    const done = req.body.followUpDone === undefined ? !!current.followUpDone : req.body.followUpDone === true || req.body.followUpDone === 'on';
-    const changed = ownerId !== (current.ownerId || '') || followUpDate !== (current.followUpDate || '') || (current.followUpDone && !done);
-    await save(req.params.id, { status: req.body.status, notes: String(req.body.notes || '').slice(0,2000), owner: employee?.name || String(req.body.owner || '').slice(0,120), ownerId, followUpDate, followUpDone: done,
-      followUpVersion: changed ? crypto.randomUUID() : current.followUpVersion || '', updatedAt: new Date().toISOString() });
-    res.json({ ok: true });
+  const publicRate = new Map();
+  function allowPublicLead(ip) {
+    const now = Date.now();
+    const entries = (publicRate.get(ip) || []).filter(ts => now - ts < 600000);
+    if (entries.length >= 12) return false;
+    entries.push(now);
+    publicRate.set(ip, entries);
+    return true;
+  }
+  async function sendMetaCapiLead(lead, req) {
+    const pixelId = String(env().META_PIXEL_ID || '').trim();
+    const capiToken = String(env().META_CAPI_TOKEN || '').trim();
+    const version = /^v\d+\.\d+$/.test(env().META_GRAPH_VERSION || '') ? env().META_GRAPH_VERSION : 'v22.0';
+    if (!/^\d+$/.test(pixelId) || !capiToken) return;
+    const phoneDigits = String(lead.phone || '').replace(/\D/g, '');
+    const hash = val => crypto.createHash('sha256').update(String(val || '').trim().toLowerCase()).digest('hex');
+    const payload = {
+      data: [{
+        event_name: 'Lead',
+        event_time: Math.floor(Date.now() / 1000),
+        action_source: 'website',
+        event_source_url: String(lead.landingUrl || '').slice(0, 500) || undefined,
+        user_data: {
+          ...(phoneDigits ? { ph: [hash(phoneDigits)] } : {}),
+          ...(lead.name ? { fn: [hash(lead.name)] } : {}),
+          client_ip_address: req?.ip || undefined,
+          client_user_agent: String(req?.get?.('user-agent') || '').slice(0, 300) || undefined
+        },
+        custom_data: {
+          content_name: lead.workTitle || lead.service || 'Zayavka',
+          lead_source: lead.source || 'Sayt'
+        }
+      }]
+    };
+    await fetch(`https://graph.facebook.com/${version}/${encodeURIComponent(pixelId)}/events?access_token=${encodeURIComponent(capiToken)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(8000)
+    }).catch(() => {});
+  }
+  app.get('/api/crm/public-config', (_req, res) => {
+    const e = env();
+    res.json({
+      pixelId: /^\d+$/.test(String(e.META_PIXEL_ID || '').trim()) ? String(e.META_PIXEL_ID).trim() : '',
+      contacts: {
+        telegram: String(e.SITE_TELEGRAM_URL || '').trim(),
+        whatsapp: String(e.SITE_WHATSAPP_URL || '').trim(),
+        phone: String(e.SITE_PHONE || '').trim(),
+        instagram: String(e.SITE_INSTAGRAM_URL || '').trim()
+      }
+    });
+  });
+  app.post('/api/crm/public-lead', wrap(async (req, res) => {
+    if (!allowPublicLead(req.ip || 'unknown')) return res.status(429).json({ error: 'Juda ko‘p so‘rov yuborildi. Birozdan keyin urinib ko‘ring.' });
+    const name = String(req.body?.name || '').trim().slice(0, 120);
+    const phone = String(req.body?.phone || '').trim().slice(0, 40);
+    if (!name || phone.replace(/\D/g, '').length < 7) return res.status(400).json({ error: 'Ism va to‘g‘ri telefon raqamini kiriting.' });
+    const workId = String(req.body?.workId || '').trim().slice(0, 80);
+    const workTitle = String(req.body?.workTitle || '').trim().slice(0, 160);
+    const service = String(req.body?.service || '').trim().slice(0, 160);
+    const utmSource = String(req.body?.utmSource || '').trim().slice(0, 80);
+    const utmMedium = String(req.body?.utmMedium || '').trim().slice(0, 80);
+    const utmCampaign = String(req.body?.utmCampaign || '').trim().slice(0, 120);
+    const utmContent = String(req.body?.utmContent || '').trim().slice(0, 120);
+    const fbclid = String(req.body?.fbclid || '').trim().slice(0, 120);
+    const redirectSlug = String(req.body?.redirectSlug || '').trim().slice(0, 80);
+    const landingUrl = String(req.body?.landingUrl || '').trim().slice(0, 400);
+    const notes = String(req.body?.notes || '').trim().slice(0, 1500);
+    const source = workTitle ? 'Sayt · Qilingan ishlar' : redirectSlug ? `Yo‘naltirish (/${redirectSlug})` : (utmSource || fbclid) ? `Sayt · ${utmSource || 'Meta Ads'}` : 'Sayt (Zayavka)';
+    const id = `web-${crypto.randomUUID()}`;
+    const leadDoc = {
+      id, name, phone, status: statuses[0], source, notes, owner: '',
+      workId, workTitle, service, utmSource, utmMedium, utmCampaign, utmContent, fbclid, redirectSlug, landingUrl,
+      createdAt: new Date().toISOString()
+    };
+    await save(id, leadDoc, true);
+    if (notifyLead) await notifyLead(leadDoc).catch(() => {});
+    sendMetaCapiLead(leadDoc, req).catch(() => {});
+    res.status(201).json({ ok: true, id });
   }));
+  app.get('/api/crm/ads-summary', authRequired, guard, wrap(async (_req, res) => {
+    const accountId = String(env().META_AD_ACCOUNT_ID || '').trim().replace(/^act_/, '');
+    const token = env().META_ADS_TOKEN || env().META_PAGE_TOKEN;
+    if (!accountId || !token || !/^v\d+\.\d+$/.test(env().META_GRAPH_VERSION || '')) {
+      return res.json({ configured: false, accountId: accountId ? `act_${accountId}` : '', campaigns: [] });
+    }
+    const url = new URL(`https://graph.facebook.com/${env().META_GRAPH_VERSION}/act_${encodeURIComponent(accountId)}/campaigns`);
+    url.searchParams.set('fields', 'id,name,status,objective,insights.date_preset(last_30d){spend,impressions,clicks,actions}');
+    url.searchParams.set('limit', '50');
+    if (_req.query.after) url.searchParams.set('after',String(_req.query.after));
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10000) });
+    const data = await response.json();
+    if (!response.ok || data.error) fail('Ads Manager hisob ID, token va reklama hisobini o‘qish ruxsatini tekshiring.', 502);
+    const campaigns = (data.data || []).map(c => {
+      const ins = c.insights?.data?.[0] || {};
+      const leadsAction = (ins.actions || []).find(a => a.action_type === 'lead' || a.action_type === 'onsite_conversion.lead_grouped');
+      return { id: c.id, name: c.name, status: c.status, objective: c.objective || '', spend: ins.spend || '0', impressions: ins.impressions || '0', clicks: ins.clicks || '0', leads: leadsAction?.value || '0' };
+    });
+    res.json({ configured: true, accountId: `act_${accountId}`, campaigns, next:data.paging?.next && data.paging.cursors?.after || '' });
+  }));
+  async function modify(id, build) {
+    const col = collection();
+    if (!col) {
+      const result = build(memory.get(id));
+      if (result) memory.set(id,result);
+      return result;
+    }
+    const ref = col.doc(id);
+    return getDb().runTransaction(async tx => {
+      const result = build((await tx.get(ref)).data());
+      if (result) tx.set(ref,result);
+      return result;
+    });
+  }
+  async function updateLead(id, input, actor, bot=false) {
+    if (!/^[\w-]{1,100}$/.test(id)) fail('Lid noto‘g‘ri');
+    const employees = await getEmployees();
+    return modify(id, current => {
+      if (!current) fail('Lid topilmadi',404);
+      if (input.revision !== undefined && input.revision !== (current.revision || '')) fail('Lid o‘zgardi. Kartani yopib, yangilang.',409);
+      if (bot && current.ownerId && current.ownerId !== actor.id && actor.role !== 'super_admin') fail('Boshqa xodimga biriktirilgan.',403);
+      if (bot && ['Sotuv','Rad etildi'].includes(current.status)) fail('Lid yopilgan. Avval CRMda qayta oching.');
+      const status = input.status ?? current.status;
+      if (!statuses.includes(status)) fail('Holat noto‘g‘ri');
+      const ownerId = bot ? current.ownerId || actor.id : String(input.ownerId ?? current.ownerId ?? '');
+      const employee = employees.find(u => u.id === ownerId);
+      if (ownerId && !employee) fail('Mas’ul xodim topilmadi yoki CRM ruxsati yo‘q.');
+      const date = String(input.followUpDate ?? current.followUpDate ?? '');
+      const time = date ? String(input.followUpTime || current.followUpTime || '09:00') : '';
+      if (date && (!/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) fail('Sana yoki vaqt noto‘g‘ri.');
+      if (date && !ownerId) fail('Eslatma uchun mas’ul xodimni tanlang.');
+      const changed = date !== (current.followUpDate || '') || time !== (current.followUpTime || '09:00') || ownerId !== (current.ownerId || '');
+      const done = !!date && (input.followUpDone === undefined ? !changed && !!current.followUpDone : input.followUpDone === true || input.followUpDone === 'on');
+      const updatedAt = new Date().toISOString();
+      const owner = employee?.name || String(input.owner ?? (ownerId === current.ownerId ? current.owner : '') ?? '').slice(0,120);
+      const contact = status === 'Yangi' ? 'Aloqa qilinmagan' : status === 'Gaplashilmadi' ? status :
+        ['Bog‘lanildi','Taklif yuborildi','Sotuv'].includes(status) ? 'Gaplashildi' : current.contact || (current.status === 'Yangi' ? 'Aloqa qilinmagan' : '');
+      const event = {contact,at:updatedAt, by: actor.username || actor.id || 'CRM', via:bot?'Telegram':'CRM',status,owner,date,time,done};
+      return {...current,id,status,contact,ownerId,owner,notes:String(input.notes ?? current.notes ?? '').slice(0,2000),
+        followUpDate:date,followUpTime:time,followUpDone:done, updatedAt, revision:crypto.randomUUID(),
+        followUpVersion: changed || (current.followUpDone && !done) ? crypto.randomUUID() : current.followUpVersion || '',
+        history:[event,...(current.history || [])].slice(0,100)};
+    });
+  }
+  app.patch('/api/crm/leads/:id', authRequired, guard, wrap(async (req,res) => {
+    await updateLead(req.params.id,req.body,req.user);
+    res.json({ok:true});
+  }));
+  const adFields = 'id,created_time,field_data,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,platform,is_organic';
+  async function storeAd(lead, notify) {
+    const id = 'meta-'+lead.id;
+    const fields = Object.fromEntries((lead.field_data || []).map(f => [f.name,(f.values || []).join(', ')]));
+    const source = /^(ig|instagram)$/i.test(lead.platform) ? 'Instagram Ads' : /^(fb|facebook)$/i.test(lead.platform) ? 'Facebook Ads' : 'Meta Lead Ads';
+    const doc = {id, name:fields.full_name || [fields.first_name,fields.last_name].filter(Boolean).join(' ') || 'Meta lid',
+      phone:fields.phone_number || fields.phone || '',email:fields.email || '',source, adId:lead.ad_id || '',adName:lead.ad_name || '',
+      adSetId:lead.adset_id || '',adSetName:lead.adset_name || '',organic:typeof lead.is_organic === 'boolean' ? lead.is_organic : null,
+      pageId:env().META_PAGE_ID, campaignId:lead.campaign_id || '',campaignName:lead.campaign_name || '',formId:lead.form_id || '',status:statuses[0],owner:'',notes:'',
+      answers:Object.entries(fields).map(([key,value]) => key+': '+value).join('\n').slice(0,4000),
+      createdAt:lead.created_time ? new Date(lead.created_time).toISOString() : new Date().toISOString()};
+    const saved = await modify(id,old => {
+      if (!old) return doc;
+      const patch = {};
+      for (const key of ['adId','adName','adSetId','adSetName','campaignId','campaignName','formId','organic','pageId','source']) {
+        if (key==='source' && !lead.platform) continue;
+        if (doc[key] !== null && doc[key] !== '' && doc[key] !== old[key]) patch[key]=doc[key];
+      }
+      return Object.keys(patch).length ? {...old,...patch} : null;
+    });
+    if (saved === doc && notify && notifyLead) await notifyLead(doc).catch(()=>{});
+    return saved === doc;
+  }
+  app.post('/api/crm/import',authRequired,guard,admin,wrap(async (req,res) => {
+    const {form,after} = req.body;
+    if (form && !/^\d+$/.test(form)) fail('Forma ID noto‘g‘ri');
+    const batch = await graph(form || env().META_PAGE_ID,form ? adFields : 'id',false,form ? '/leads' : '/leadgen_forms',after);
+    const next = batch.paging?.next && batch.paging.cursors?.after || '';
+    if (!form) return res.json({forms:batch.data.map(f=>f.id),next});
+    let added = 0;
+    for (const item of batch.data) if (await storeAd({form_id:form,...item},false)) added++;
+    res.json({added,next});
+  }));
+  async function instagram(entry) {
+    if (!env().META_INSTAGRAM_ID || String(entry.id) !== env().META_INSTAGRAM_ID) return;
+    const events = [];
+    for (const m of entry.messaging || []) {
+      if (!m.message?.mid || m.message.is_echo || m.message.is_deleted) continue;
+      events.push({from:m.sender,key:m.message.mid,text:m.message.text || '[Media]',source:'Instagram Direct',timestamp:m.timestamp});
+    }
+    for (const c of entry.changes || []) {
+      if (c.field !== 'comments' || !c.value?.id) continue;
+      events.push({from:c.value.from,key:c.value.id,text:c.value.text,source:'Instagram izoh',timestamp:Number(entry.time)*1000});
+    }
+    for (const e of events) {
+      const sender = String(e.from?.id || '');
+      if (!/^\d{1,24}$/.test(sender) || sender === String(entry.id)) continue;
+      const id = 'ig-'+entry.id+'-'+sender;
+      const item = {key:e.key,source:e.source,text:String(e.text || '').slice(0,2000),at:new Date(Number(e.timestamp)||Date.now()).toISOString()};
+      const result = await modify(id,old => {
+        if (old?.messages?.some(m=>m.key === item.key)) return null;
+        const messages = [item,...(old?.messages || [])].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,80);
+        return {id,name:'Instagram '+sender,phone:'',source:e.source,status:'Yangi',owner:'',notes:'',createdAt:item.at,...old,
+          ...(e.from.username ? {name:'@'+e.from.username} : {}),messages,lastInbound:messages[0].at,revision:crypto.randomUUID()};
+      });
+      if (result && notifyLead) await notifyLead({...result,source:e.source,notes:item.text}).catch(()=>{});
+    }
+  }
   app.get('/api/crm/meta/webhook', (req, res) => {
     if (env().META_VERIFY_TOKEN && req.query['hub.mode'] === 'subscribe' && req.query['hub.verify_token'] === env().META_VERIFY_TOKEN) return res.type('text').send(String(req.query['hub.challenge'] || ''));
     res.sendStatus(403);
@@ -141,17 +350,19 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     const actual = String(req.headers['x-hub-signature-256'] || '');
     if (actual.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(actual), Buffer.from(expected))) return res.sendStatus(403);
     for (const entry of req.body.entry || []) {
+      if (req.body.object === 'instagram') { await instagram(entry); continue; }
       if (String(entry.id) !== env().META_PAGE_ID) continue;
       for (const change of entry.changes || []) {
         if (change.field !== 'leadgen') continue;
         const id = String(change.value?.leadgen_id || '');
         if (!/^\d+$/.test(id)) return res.sendStatus(400);
-        const lead = await graph(id, 'created_time,field_data,ad_id,form_id');
-        const fields = Object.fromEntries((lead.field_data || []).map(f => [f.name, (f.values || []).join(', ')]));
-        await save(`meta-${id}`, { id: `meta-${id}`, name: fields.full_name || [fields.first_name, fields.last_name].filter(Boolean).join(' ') || 'Meta lid', phone: fields.phone_number || '', email: fields.email || '', source: 'Meta Lead Ads', adId: lead.ad_id || '', formId: lead.form_id || '', status: statuses[0], owner: '', notes: '', createdAt: lead.created_time ? new Date(lead.created_time).toISOString() : new Date().toISOString() }, true);
+        let lead;
+        try { lead = await graph(id,adFields); }
+        catch { lead = await graph(id,'created_time,field_data,ad_id,form_id'); }
+        await storeAd({...lead,id,ad_id:lead.ad_id || change.value.ad_id,form_id:lead.form_id || change.value.form_id},true);
       }
     }
     res.json({ ok: true });
   }));
-  return { sendReminders };
+  return { sendReminders, updateLead, listLeads };
 };

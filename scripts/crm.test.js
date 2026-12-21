@@ -46,3 +46,209 @@ test('channel settings are encrypted, redacted and preserved on blank secret upd
  assert.equal((await request('GET')).body.values.META_PAGE_ID,'789');
  assert.equal((await request('GET')).body.secrets.META_PAGE_TOKEN,true);
 });
+
+test('public lead triggers Telegram notifyLead and public-config never leaks secrets', async t => {
+  const notified = [];
+  const app = express(); app.use(express.json());
+  require('../crm')(app, {
+    authRequired: (req, res, next) => { req.user = { role: 'super_admin' }; next(); },
+    canAccess: () => true,
+    getDb: () => null,
+    memoryAllowed: true,
+    notifyLead: async lead => notified.push(lead)
+  });
+  const server = app.listen(0, '127.0.0.1'); await new Promise(r => server.once('listening', r)); t.after(() => new Promise(r => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}/api/crm`;
+
+  const bad = await fetch(`${base}/public-lead`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Ali', phone: '123' }) });
+  assert.equal(bad.status, 400);
+
+  const ok = await fetch(`${base}/public-lead`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'Dilshod', phone: '+998901112233', workId: 'w1', workTitle: 'Hajmli harf', utmSource: 'meta', utmCampaign: 'spring' })
+  });
+  assert.equal(ok.status, 201);
+  assert.equal(notified.length, 1);
+  assert.equal(notified[0].name, 'Dilshod');
+  assert.equal(notified[0].workTitle, 'Hajmli harf');
+  assert.equal(notified[0].source, 'Sayt · Qilingan ishlar');
+
+  const cfg = await (await fetch(`${base}/public-config`)).json();
+  assert.ok('pixelId' in cfg && 'contacts' in cfg);
+});
+
+test('portfolio CRUD and smart /go/:slug redirects', async t => {
+  const app = express(); app.use(express.json());
+  require('../site-funnel')(app, {
+    authRequired: (req, res, next) => {
+      if (req.headers.authorization !== 'allowed') return res.status(401).json({ error: 'auth' });
+      req.user = { id: 'u1', username: 'Admin', role: 'admin' };
+      next();
+    },
+    canAccess: () => true,
+    getDb: () => null,
+    memoryAllowed: true
+  });
+  const server = app.listen(0, '127.0.0.1'); await new Promise(r => server.once('listening', r)); t.after(() => new Promise(r => server.close(r)));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const unauth = await fetch(`${base}/api/portfolio`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Test' }) });
+  assert.equal(unauth.status, 401);
+
+  const created = await fetch(`${base}/api/portfolio`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', authorization: 'allowed' },
+    body: JSON.stringify({ title: 'Banner 3x6', category: 'Banner', dimensions: '3x6m', photos: ['https://example.com/a.jpg'] })
+  });
+  assert.equal(created.status, 201);
+  const { item } = await created.json();
+
+  const pubList = await (await fetch(`${base}/api/portfolio`)).json();
+  assert.equal(pubList.items.length, 1);
+  assert.equal(pubList.items[0].title, 'Banner 3x6');
+
+  const redirRes = await fetch(`${base}/api/redirects`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', authorization: 'allowed' },
+    body: JSON.stringify({ slug: 'banner', title: 'Banner aksiya', service: 'Banner', utmSource: 'meta', utmCampaign: 'ads1' })
+  });
+  assert.equal(redirRes.status, 201);
+
+  const go = await fetch(`${base}/go/banner?fbclid=fb123`, { redirect: 'manual' });
+  assert.equal(go.status, 302);
+  const loc = go.headers.get('location');
+  assert.match(loc, /service=Banner/);
+  assert.match(loc, /ref=banner/);
+  assert.match(loc, /fbclid=fb123/);
+
+  const redirList = await (await fetch(`${base}/api/redirects`, { headers: { authorization: 'allowed' } })).json();
+  assert.equal(redirList.redirects[0].clicks, 1);
+
+  const del = await fetch(`${base}/api/portfolio/${item.id}`, { method: 'DELETE', headers: { authorization: 'allowed' } });
+  assert.equal(del.status, 200);
+});
+
+test('Instagram webhook, Telegram actions and CRM share the same lead', async t => {
+  const crypto = require('crypto');
+  const env = {META_INSTAGRAM_ID:'123',META_APP_SECRET:'testkey',TELEGRAM_WEBHOOK_SECRET:'secret',TELEGRAM_BOT_TOKEN:'test'};
+  for (const [k,v] of Object.entries(env)) {
+    const prev = process.env[k];
+    t.after(()=>{ if(prev===undefined) delete process.env[k]; else process.env[k]=prev; });
+    process.env[k]=v;
+  }
+  const app = express(), sent = [];
+  app.use(express.json({verify:(req,res,b)=>{req.rawBody=b;}}));
+  const user = {id:'a',username:'Ali',phone:'998901234567',role:'manager',permissions:['crm']};
+  const authRequired = (req,res,next)=>{ req.user=user; next(); };
+  const crm = require('../crm')(app,{authRequired,canAccess:()=>true,getDb:()=>null,memoryAllowed:true,
+    getEmployees:()=>staff.crmEmployees(),notifyLead:l=>staff.sendCRMLeadNotification(l)});
+  const staff = require('../telegram-staff').createTelegramStaff({app,crm,authRequired,superAdminRequired:authRequired,
+    getFirestore:()=>null,memoryStore:{users:[user]},normalizeFinance:()=>({workers:[],founders:[]}),
+    telegramApi:async(method,data)=>{sent.push({method,...data});return {};}});
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>server.close());
+  const api = (route,obj,method='POST')=>{
+    const body=JSON.stringify(obj);
+    return fetch('http://127.0.0.1:'+server.address().port+'/api/'+route,{method,body,headers:{
+      'content-type':'application/json','X-Telegram-Bot-Api-Secret-Token':'secret',
+      'x-hub-signature-256':'sha256='+crypto.createHmac('sha256','testkey').update(body||'').digest('hex')}});
+  };
+  const list=async()=> (await (await api('crm',undefined,'GET')).json()).leads;
+  const tg=obj=>api('telegram/webhook',obj);
+  const chat={id:7,type:'private'},from={id:7};
+  await tg({message:{chat,from,contact:{user_id:7,phone_number:user.phone}}});
+  const event={object:'instagram',entry:[{id:'123',messaging:[{sender:{id:'42'},message:{mid:'abc',text:'Salom'}}]}]};
+  for(let i=0;i<2;i++) assert.equal((await api('crm/meta/webhook',event)).status,200);
+  const [initial]=await list();
+  assert.equal(initial.messages.length,1);
+  assert.equal(sent.filter(m=>m.reply_markup?.inline_keyboard).length,1);
+  const buttons=sent.at(-1).reply_markup.inline_keyboard;
+  const click=(button,id=7)=>tg({callback_query:{id:'1',from:{id},message:{chat:{id,type:'private'}},data:button.callback_data}});
+  await click(buttons[0][1],9);
+  assert.equal((await list())[0].status,'Yangi');
+  await click(buttons[0][1]);
+  assert.equal((await list())[0].status,'Gaplashilmadi');
+  assert.equal((await api('crm/leads/'+initial.id,{status:'Yangi',revision:initial.revision},'PATCH')).status,409);
+  await click(buttons[1][0]);
+  await click(buttons[1][1]);
+  await tg({message:{chat,from,text:'25.12.2099 14:30',reply_to_message:{from:{is_bot:true},text:sent.at(-1).text}}});
+  const [scheduled]=await list();
+  assert.equal(scheduled.status,'Kutishda');
+  assert.equal(scheduled.followUpTime,'14:30');
+  assert.equal(scheduled.ownerId,'a');
+  assert.equal(scheduled.followUpDate,'2099-12-25');
+  await click(buttons[0][0]);
+  event.entry[0].changes=[{field:'comments',value:{id:'93',text:'Narxi?',from:{id:'42',username:'ali'}}}];
+  await api('crm/meta/webhook',event);
+  const [updated]=await list();
+  assert.equal(updated.messages.length,2);
+  assert.equal(updated.status,'Bog‘lanildi');
+  assert.equal(updated.followUpDone,true);
+  assert.equal(updated.history[0].via,'Telegram');
+});
+
+test('Meta form import follows cursors and preserves edited Instagram leads', async t => {
+  const env={META_AD_ACCOUNT_ID:'act_99',META_ADS_TOKEN:'stats-test',META_APP_ID:'1',META_PAGE_ID:'2',META_APP_SECRET:'test',META_PAGE_TOKEN:'test',META_VERIFY_TOKEN:'test',META_GRAPH_VERSION:'v27.0'};
+  for(const [key,value] of Object.entries(env)){
+    const old=process.env[key];
+    t.after(()=>{if(old===undefined) delete process.env[key]; else process.env[key]=old;});
+    process.env[key]=value;
+  }
+  const app=express(); app.use(express.json());
+  require('../crm')(app,{authRequired:(req,res,next)=>{req.user={role:'super_admin'};next();},canAccess:()=>true,getDb:()=>null,memoryAllowed:true});
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>server.close());
+  const request=fetch;
+  t.mock.method(global,'fetch',async url=>{
+    assert.equal(url.hostname,'graph.facebook.com');
+    if(url.pathname.endsWith('/act_99/campaigns')) return Response.json({data:[{id:'88',name:'Banner',insights:{data:[{actions:[{action_type:'lead',value:'7'}]}]}}]});
+    if(url.pathname.endsWith('/2/leadgen_forms')) return Response.json({data:[{id:'3'}],paging:{next:'next',cursors:{after:'cursor'}}});
+    assert.equal(url.pathname,'/v27.0/3/leads');
+    assert.equal(url.searchParams.get('after'),'page2');
+    assert.ok(url.searchParams.get('fields').includes('adset_id'));
+    return Response.json({data:[
+      {id:'4',platform:'ig',campaign_id:'88',campaign_name:'Banner',adset_id:'55',adset_name:'Toshkent',ad_id:'77',ad_name:'Video',field_data:[{name:'full_name',values:['Ali']}]},
+      {id:'5',platform:'ig',is_organic:true,ad_id:'77'},
+      {id:'6',platform:'fb'}
+    ]});
+  });
+  const api=(route,body,method='POST')=>request('http://127.0.0.1:'+server.address().port+'/api/crm'+route,{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
+  assert.deepEqual(await api('/import',{}),{forms:['3'],next:'cursor'});
+  const params={form:'3',after:'page2'};
+  assert.equal((await api('/import',params)).added,3);
+  await api('/leads/meta-4',{status:'Kutishda',notes:'Test'},'PATCH');
+  assert.equal((await api('/import',params)).added,0);
+  const {leads}=await api('',undefined,'GET');
+  assert.equal(leads.length,3);
+  const [paid]=leads.filter(l=>l.channel==='paid');
+  assert.deepEqual(leads.map(l=>l.channel).sort(),['organic','paid','unknown']);
+  assert.equal(paid.source,'Instagram Ads');
+  assert.equal(paid.notes,'Test');
+  assert.equal(paid.status,'Kutishda');
+  assert.equal(paid.adSetName,'Toshkent');
+  assert.equal(paid.adName,'Video');
+  const summary=await api('/ads-summary',undefined,'GET');
+  assert.equal(summary.campaigns[0].id,paid.campaignId);
+  assert.equal(summary.campaigns[0].leads,'7');
+});
+
+test('CRM guide is limited to verified private CRM chats', () => {
+  const {crmGuideChats,crmGuideText}=require('../telegram-staff');
+  const users=['super_admin','manager','client','accountant','viewer','manager','manager','manager'].map((role,i)=>({
+    role,id:'u'+i,phone:'99890000000'+i,permissions:[0,3].includes(i)?[]:'["crm"]'
+  }));
+  const links=users.map((u,i)=>({accountId:u.id,phone:u.phone,userId:String(10+i),chatId:String(10+i)}));
+  links[4].chatId='-123';
+  links[5].phone='998901234567';
+  links[6].userId='99';
+  links.pop();
+  assert.deepEqual(crmGuideChats(users,links).chats,['10','11']);
+  users[1].permissions=[];
+  assert.deepEqual(crmGuideChats(users,links).chats,['10']);
+  const guide=crmGuideText();
+  assert.ok(guide.length<4000);
+  assert.match(guide,/Instant forms/);
+});
