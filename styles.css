@@ -659,6 +659,13 @@ td .small-btn { margin-bottom: 4px; }
 .crm-portfolio-row{display:grid;grid-template-columns:56px 1fr auto;gap:12px;align-items:center;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)}
 .crm-portfolio-row img{width:56px;height:56px;object-fit:cover;border-radius:8px}
 .crm-redirect-list{margin-top:14px}
+.crm-daily { min-width:0; margin:12px 0; padding:16px; border:1px solid #8095a940; background:#21899b08; border-radius:12px }
+.crm-day-controls { display:flex; align-items:end; gap:10px; flex-wrap:wrap }
+.crm-day-controls label, #crmSale:not([hidden]) { display:grid; gap:8px }
+#crmTotals { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(140px,100%),1fr)); gap:14px; margin:18px 0 12px; font-size:13px }
+#crmTotals strong { display:block; margin-top:6px; font-size:18px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+#crmTotals div:last-child, #crmProfit { color:var(--primary,#097a86) }
+.crm-sale { font-size:13px; line-height:1.65; padding:8px; width:100%; background:#21899b10; border-radius:8px }
 .crm-queues { display:grid; grid-template-columns:repeat(auto-fit,minmax(142px,1fr)); gap:10px; margin:18px 0 }
 .crm-queues button { display:grid; gap:6px; align-content:start; text-align:left; background:transparent; color:inherit; border:1px solid #8995a455; padding:14px; font-size:13px; box-shadow:none }
 .crm-queues button strong { font-size:24px; line-height:1.1; font-variant-numeric:tabular-nums }

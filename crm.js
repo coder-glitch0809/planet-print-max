@@ -65,7 +65,26 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     res.set('Cache-Control','no-store').json({token:env().META_VERIFY_TOKEN});
   }));
   const collection = () => { const db = getDb(); if (!db && !memoryAllowed) throw Error('Database unavailable'); return db?.collection('crm_leads'); };
-  const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year:'numeric',month:'2-digit',day:'2-digit' }).format(new Date());
+  const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year:'numeric',month:'2-digit',day:'2-digit' });
+  const today = () => calendar.format(new Date());
+  function saleDay(lead) {
+    if (lead.status !== 'Sotuv') return '';
+    if (lead.saleDate) return lead.saleDate;
+    // Older cards may only have the transition in their newest-first history.
+    let at;
+    for (const event of lead.history || []) {
+      if (event.status !== 'Sotuv') break;
+      at = event.at;
+    }
+    return at ? calendar.format(new Date(at)) : '';
+  }
+  function amount(value) {
+    if (value == null || value === '') return null;
+    if (!/^(?:\d+|\d{1,3}(?:[. ]\d{3})+)$/.test(String(value)) || !['string','number'].includes(typeof value)) fail('Narxni butun so‘mda kiriting.');
+    const sum = Number(String(value).replace(/[. ]/g,''));
+    if (!Number.isSafeInteger(sum) || sum > 999999999999) fail('Narx juda katta.');
+    return sum;
+  }
   const timeNow = () => new Date(Date.now()+18000000).toISOString().slice(11,16);
   const claims = new Set();
   async function sendReminders() {
@@ -132,6 +151,9 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     }
     const employees = await getEmployees();
     for (const l of leads) {
+      l.receivedDate = calendar.format(new Date(l.createdAt));
+      l.saleDate = saleDay(l);
+      l.profit = l.status === 'Sotuv' && l.salePrice != null && l.costPrice != null ? l.salePrice - l.costPrice : null;
       if (!l.id.startsWith('meta-')) l.channel = 'other';
       else if (l.organic === true) l.channel = 'organic';
       else l.channel = l.organic === false || l.adId || l.campaignId || l.adSetId ? 'paid' : 'unknown';
@@ -277,6 +299,10 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       if (bot && (current.status==='Rad etildi' || (current.status==='Sotuv' && (input.status || input.followUpDate)))) fail('Lid yopilgan. Avval CRMda qayta oching.');
       const status = input.status ?? current.status;
       if (!statuses.includes(status)) fail('Holat noto‘g‘ri');
+      const saleDate = status === 'Sotuv' ? String(input.saleDate || saleDay(current) || today()) : '';
+      if (saleDate && (!/^\d{4}-\d\d-\d\d$/.test(saleDate) || !Number.isFinite(Date.parse(saleDate)) || new Date(saleDate).toISOString().slice(0,10)!==saleDate || saleDate > today())) fail('Sotuv sanasi noto‘g‘ri yoki kelajakda.');
+      const costPrice = amount(input.costPrice === undefined ? current.costPrice : input.costPrice);
+      const salePrice = amount(input.salePrice === undefined ? current.salePrice : input.salePrice);
       const ownerId = bot ? current.ownerId || actor.id : String(input.ownerId ?? current.ownerId ?? '');
       const employee = employees.find(u => u.id === ownerId);
       if (ownerId && !employee) fail('Mas’ul xodim topilmadi yoki CRM ruxsati yo‘q.');
@@ -297,7 +323,7 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       if (notes.length>2000 || address.length>400 || dimensions.length>500) fail('Izoh 2000, manzil 400, o‘lcham 500 belgidan oshmasin.');
       if (bot && input.updateKey && current.history?.some(e=>e.updateKey===input.updateKey)) return current;
       const event = {note,updateKey:bot ? input.updateKey || '' : '',contact,at:updatedAt, by: actor.username || actor.id || 'CRM', via:bot?'Telegram':'CRM',status,owner,date,time,done};
-      return {...current,id,status,contact,ownerId,owner,notes,address,dimensions,
+      return {...current,id,status,contact,ownerId,owner,notes,address,dimensions,saleDate,costPrice,salePrice,
         followUpDate:date,followUpTime:time,followUpDone:done, updatedAt, revision:crypto.randomUUID(),
         followUpVersion: changed || (current.followUpDone && !done) ? crypto.randomUUID() : current.followUpVersion || '',
         history:[event,...(current.history || [])].slice(0,100)};
@@ -333,6 +359,15 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     const saved = await updateLead(req.params.id,req.body,req.user);
     res.json({ok:true,revision:saved.revision});
   }));
+  app.post('/api/crm/leads/:id/telegram-self',authRequired,guard,wrap(async (req,res) => {
+    if (!req.user.id || !notifyLead) fail('Telegram hisobi topilmadi.');
+    const col = collection();
+    const lead = col ? (await col.doc(req.params.id).get()).data() : memory.get(req.params.id);
+    if (!lead) fail('Lid topilmadi',404);
+    const result = await notifyLead(lead,req.user.id);
+    if (!result?.sent) fail('Xabar yuborilmadi. Shaxsiy Telegram hisobingiz botga ulanganini tekshiring.',502);
+    res.json({ok:true});
+  }));
   const adFields = 'id,created_time,field_data,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,platform,is_organic';
   async function storeAd(lead, notify) {
     const id = 'meta-'+lead.id;
@@ -353,7 +388,10 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       }
       return Object.keys(patch).length ? {...old,...patch} : null;
     });
-    if (saved === doc && notify && notifyLead) await notifyLead(doc).catch(()=>{});
+    if (saved === doc && notify && notifyLead) {
+      const delivery = await notifyLead(doc).catch(()=>null);
+      if (!delivery?.sent || delivery.failed) console.warn('CRM Meta Telegram delivery incomplete', {sent:delivery?.sent || 0,failed:delivery?.failed || 0});
+    }
     return saved === doc;
   }
   app.post('/api/crm/import',authRequired,guard,admin,wrap(async (req,res) => {
@@ -363,7 +401,10 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     const next = batch.paging?.next && batch.paging.cursors?.after || '';
     if (!form) return res.json({forms:batch.data.map(f=>f.id),next});
     let added = 0;
-    for (const item of batch.data) if (await storeAd({form_id:form,...item},false)) added++;
+    for (const item of batch.data) {
+      const age = Date.now() - Date.parse(item.created_time);
+      if (await storeAd({form_id:form,...item},age >= 0 && age < 86400000)) added++;
+    }
     res.json({added,next});
   }));
   async function instagram(entry) {

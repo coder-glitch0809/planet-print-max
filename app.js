@@ -1968,6 +1968,10 @@ const TOKEN_KEY = "pp_token_v1";
       crmEl('crmChannelFilter').value = '';
       ++crmRequest;
       crmData = {leads:[],statuses:[]};
+      crmEl('crmDay').value='';
+      crmEl('crmDayMode').value='receivedDate';
+      crmEl('crmTotals').replaceChildren();
+      crmEl('crmDayNote').textContent='';
       crmEl('crmDetail').close();
       for (const id of ['crmLeads','crmDetailBody','crmQueues','crmCount','crmDue','crmOwner','crmSource','crmCampaign','crmAdSet','crmAd','crmAdsBody']) crmEl(id).replaceChildren();
       localStorage.removeItem(TOKEN_KEY);
@@ -2637,13 +2641,35 @@ for (const id of ['crmChannelFilter','crmCampaign','crmAdSet','crmAd']) {
     renderCRM();
   };
 }
+const crmSum = value => value == null ? '—' : value.toLocaleString('ru-RU')+' so‘m';
+function crmDailyReport(leads, day) {
+  const received = leads.filter(l=>!day || l.receivedDate===day);
+  const sales = leads.filter(l=>l.status==='Sotuv' && (!day || l.saleDate===day));
+  const complete = sales.filter(l=>l.profit!=null);
+  const total = key => complete.reduce((sum,l)=>sum+l[key],0);
+  const metrics = [['Tushgan lidlar',received.length],['Sotuvlar',sales.length],
+    ['Tannarx',crmSum(total('costPrice'))],['Sotuv summasi',crmSum(total('salePrice'))],['Foyda',crmSum(total('profit'))]];
+  crmEl('crmTotals').innerHTML=metrics.map(([label,value])=>`<div>${label}<strong>${value}</strong></div>`).join('');
+  crmEl('crmDayNote').textContent=(day ? day.split('-').reverse().join('.') : 'Barcha kunlar')+
+    ' · Toshkent vaqti. Lidlar tushgan kuni, sotuv va foyda sotilgan kuni hisoblanadi.'+
+    (sales.length>complete.length ? ' Narxlari to‘liq bo‘lmagan '+(sales.length-complete.length)+' ta sotuv summalarga kiritilmadi.' : '');
+  return crmEl('crmDayMode').value==='saleDate' ? sales : received;
+}
+function crmChangeDay() {
+  crmQueue=0;
+  renderCRM();
+}
+crmEl('crmDay').onchange=crmEl('crmDayMode').onchange=crmChangeDay;
+crmEl('crmToday').onclick=()=>{crmEl('crmDay').value=crmData.today;crmChangeDay();};
+crmEl('crmAllDays').onclick=()=>{crmEl('crmDay').value='';crmChangeDay();};
 function renderCRM() {
   const q = crmEl('crmSearch').value.toLowerCase(), status = crmEl('crmFilter').value, date = crmEl('crmCalendar').value;
   const owner = crmEl('crmOwner').value, source = crmEl('crmSource').value;
   const pool = updateAdFilters();
-  const filtered = pool.filter(l => (!owner || (l.ownerId || '-') === owner) && (!source || l.source === source) &&
+  const matches = pool.filter(l => (!owner || (l.ownerId || '-') === owner) && (!source || l.source === source) &&
     (!status || l.status === status) && (!date || l.followUpDate === date) &&
     [l.name,l.phone,l.adId,l.adName,l.adSetName,l.adSetId,l.campaignId,l.owner,l.source,l.campaignName,l.service,l.address,l.dimensions,...(l.tasks || []).map(t=>t.recipient),l.notes,l.email,l.messages?.[0]?.text].join(' ').toLowerCase().includes(q.trim()));
+  const filtered = crmDailyReport(matches,crmEl('crmDay').value);
   const queues = [['Barchasi',()=>true],['Aloqa qilinmagan',l=>l.status==='Yangi'||l.contact==='Aloqa qilinmagan'],['Gaplashilmadi',l=>l.status==='Gaplashilmadi'],
     ['Kutishda',l=>l.status==='Kutishda'],['Aloqa vaqti keldi',crmDueNow],['Mening vazifalarim',l=>l.ownerId===state.currentUser?.id && crmDueNow(l)]];
   crmEl('crmQueues').innerHTML = queues.map(([label,test],i)=>`<button type="button" data-queue="${i}" aria-pressed="${crmQueue===i}"><strong>${filtered.filter(test).length}</strong>${label}</button>`).join('');
@@ -2661,6 +2687,7 @@ function renderCRM() {
     const leads = rows.filter(l => l.status === s);
     return `<section class="crm-column" style="--stage-color:${['#3498db','#df6554','#db9529','#8b5cf6','#e9a23b','#008c9e','#22a06b','#8993a4'][crmData.statuses.indexOf(s)]}"><h3>${crmEscape(crmStage(s))} <span>${leads.length}</span></h3><div class="crm-column-cards">${leads.map(l => `<button type="button" class="crm-deal" data-lead="${crmEscape(l.id)}"><strong>${crmEscape(l.name)}</strong><span>${crmEscape(l.phone || 'Telefon yo‘q')}</span><small>${crmEscape(l.source)} · ${crmStamp(l.lastInbound || l.createdAt)}</small>
       ${l.channel==='paid' ? '<strong>'+crmEscape(l.campaignName || l.campaignId || 'Target')+'</strong><small>'+crmEscape([l.adSetName || l.adSetId,l.adName || l.adId].filter(Boolean).join(' / '))+'</small>' : ''}
+      ${l.status==='Sotuv' ? `<span class="crm-sale">Sotuv · ${crmEscape(l.saleDate?.split('-').reverse().join('.') || 'Sana kiritilmagan')}<br>Tannarx · ${crmSum(l.costPrice)}<br>Sotildi · ${crmSum(l.salePrice)}<br><b>Foyda · ${crmSum(l.profit)}</b></span>` : ''}
       ${l.tasks?.length ? '<small>'+crmEscape(l.tasks[0].recipient)+' · '+crmEscape(l.tasks[0].state)+'</small>' : ''}
       <span>${crmEscape((l.messages?.[0]?.text || l.service || l.workTitle || l.notes || '').slice(0,100))}</span> ${l.contact && l.status==='Kutishda'?'<small>'+crmEscape(l.contact)+'</small>':''}<span class="crm-owner">${crmEscape(l.owner || 'Mas’ul belgilanmagan')}</span>${l.followUpDate ? `<span class="crm-task ${crmDueNow(l) ? 'overdue' : ''}">${l.followUpDone ? '✓ Bajarilgan' : '◷ Qayta bog‘lanish'} · ${crmEscape(l.followUpDate)} ${crmEscape(l.followUpTime || '09:00')}</span>` : ''}</button>`).join('') || '<p class="crm-empty">Bu bosqichda lid yo‘q</p>'}</div></section>`;
   }).join('');
@@ -2679,12 +2706,20 @@ crmEl('crmLeads').addEventListener('click', event => {
   crmEl('crmDetailBody').innerHTML = `<form class="crm-detail-form" data-id="${crmEscape(l.id)}">
     <h2>${crmEscape(l.name)}</h2><p>${crmEscape(l.phone)} · ${crmEscape(l.source)}</p>
     <input type="hidden" name="revision" value="${crmEscape(l.revision)}">
+    <button type="button" class="ghost" id="crmTelegramSelf">Telegramimga yuborish</button>
     <small>${crmStamp(l.createdAt)} · ${crmEscape([l.email,l.campaignName || l.utmCampaign,l.adName,l.service,l.workTitle].filter(Boolean).join(' · '))}</small>
     ${['paid','organic','unknown'].includes(l.channel) ? '<div>'+[['Kampaniya',l.campaignName,l.campaignId],['Reklama guruhi',l.adSetName,l.adSetId],['Reklama',l.adName,l.adId],['Anketa','',l.formId]].map(([title,name,id])=>'<p>'+title+': '+crmEscape([name,id].filter(Boolean).join(' · ') || '—')+'</p>').join('')+'</div>' : ''}
     ${l.answers ? '<details><summary>Anketa javoblari</summary><p style="white-space:pre-line">'+crmEscape(l.answers)+'</p></details>' : ''}
     ${l.messages ? '<details open><summary>Instagram xabarlari</summary>'+l.messages.map(m=>`<p>${crmStamp(m.at)} · ${crmEscape(m.source)}<br>${crmEscape(m.text)}</p>`).join('')+'</details>' : ''}
     <label>Bosqich<select name="status">${crmData.statuses.map(s => `<option ${s === l.status ? 'selected' : ''} value="${crmEscape(s)}">${crmEscape(crmStage(s))}</option>`).join('')}</select></label>
     <label>Mas’ul xodim<select name="ownerId"><option value="">Tanlang</option>${employees.map(u => `<option value="${crmEscape(u.id)}" ${u.id === l.ownerId ? 'selected' : ''}>${crmEscape(u.name)}${u.telegramConnected ? ' · Telegram ulangan' : ' · Telegram ulanmagan'}</option>`).join('')}</select></label>
+    <fieldset id="crmSale" class="crm-daily">
+      <legend>Sotuv hisobi</legend>
+      <label>Sotuv sanasi<input type="date" name="saleDate" max="${crmData.today}" value="${crmEscape(l.saleDate || crmData.today)}"></label>
+      <label>Tannarx (so‘m)<input inputmode="numeric" name="costPrice" placeholder="1 000 000" value="${l.costPrice ?? ''}"></label>
+      <label>Sotuv narxi (so‘m)<input inputmode="numeric" name="salePrice" placeholder="1 500 000" value="${l.salePrice ?? ''}"></label>
+      <strong id="crmProfit" aria-live="polite"></strong>
+    </fieldset>
     <label>Qayta bog‘lanish sanasi<input type="date" name="followUpDate" value="${crmEscape(l.followUpDate)}"></label>
     <label>Vaqt (Toshkent)<input type="time" name="followUpTime" value="${crmEscape(l.followUpTime || '09:00')}"></label>
     <label><input type="checkbox" name="followUpDone" ${l.followUpDone ? 'checked' : ''}> Bog‘lanish bajarildi</label>
@@ -2700,9 +2735,28 @@ crmEl('crmLeads').addEventListener('click', event => {
     <details><summary>O‘zgarishlar tarixi</summary>${(l.history || []).map(e=>`<p>${crmStamp(e.at)} · ${crmEscape(e.by)} (${crmEscape(e.via)})<br>${crmEscape(crmStage(e.status))} · ${crmEscape(e.owner)} ${crmEscape(e.date)} ${crmEscape(e.time)} ${e.done?'✓':''}</p>`).join('') || 'Hali o‘zgarish yo‘q'}</details>
     <p id="crmDetailMessage" role="status"></p><button type="submit">Saqlash</button></form>`;
   const fields = crmEl('crmDetailBody').querySelector('form').elements;
+  crmEl('crmTelegramSelf').onclick=async function() {
+    this.disabled=true;
+    try {
+      await apiRequest('/api/crm/leads/'+encodeURIComponent(l.id)+'/telegram-self',{method:'POST'});
+      this.textContent='Telegramingizga yuborildi';
+    } catch(e) {this.disabled=false;this.textContent=e.message;}
+  };
   const job = crmEl('crmJob'), help = crmEl('crmJobHelp');
+  const sale = crmEl('crmSale');
+  function previewProfit() {
+    const values=[fields.costPrice,fields.salePrice].map(field=>{
+      const valid=!field.value || /^(?:\d+|\d{1,3}(?:[. ]\d{3})+)$/.test(field.value);
+      field.setCustomValidity(valid ? '' : 'Narxni butun so‘mda kiriting.');
+      return valid && field.value ? Number(field.value.replace(/[. ]/g,'')) : null;
+    });
+    crmEl('crmProfit').textContent='Foyda · '+crmSum(values.includes(null) ? null : values[1]-values[0]);
+  }
+  fields.costPrice.oninput=fields.salePrice.oninput=previewProfit;
+  previewProfit();
   fields.status.onchange = async () => {
     job.hidden = fields.status.value!=='Sotuv';
+    sale.hidden=sale.disabled=job.hidden;
     fields.recipient.value='';
     if (job.hidden || fields.recipient.options.length>1) return;
     help.textContent='Xodimlar yuklanmoqda…';
@@ -2718,7 +2772,7 @@ crmEl('crmLeads').addEventListener('click', event => {
 });
 crmEl('crmDetailClose').addEventListener('click', () => crmEl('crmDetail').close());
 crmEl('crmDetailBody').addEventListener('submit', async event => {
-  event.preventDefault(); const form = event.target, button = form.querySelector('button'); button.disabled = true;
+  event.preventDefault(); const form = event.target, button = form.querySelector('button[type="submit"]'); button.disabled = true;
   const data = Object.fromEntries(new FormData(form)); data.followUpDone = form.elements.followUpDone.checked;
   try {
     const url='/api/crm/leads/'+encodeURIComponent(form.dataset.id);

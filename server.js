@@ -787,7 +787,7 @@ app.use('/api/crm', async (_req,_res,next) => { await dbReady; next(); });
 const crm = require("./crm")(app, { authRequired, canAccess, getDb: () => firestore, memoryAllowed: MEMORY_WRITES_ALLOWED, encryptionSecret: JWT_SECRET,
   getEmployees: () => telegramStaff.crmEmployees(), sendReminder: (...args) => telegramStaff.sendCRMReminder(...args),
   getRecipients: () => telegramStaff.crmRecipients(), deliverTask: (...args) => telegramStaff.deliverCRMTask(...args),
-  notifyLead: lead => telegramStaff.sendCRMLeadNotification(lead) });
+  notifyLead: (lead, onlyAccount) => telegramStaff.sendCRMLeadNotification(lead, onlyAccount) });
 app.use(["/go", "/y"], async (_req, _res, next) => { await dbReady; next(); });
 require("./site-funnel")(app, {
   authRequired,

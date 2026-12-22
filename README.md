@@ -112,6 +112,10 @@ Bog‘lanishlar Firebase `telegramStaff` kolleksiyasida saqlanadi; Firebase bo�
 Telegram kontakt va webhook talablari: https://core.telegram.org/bots/api#keyboardbutton va https://core.telegram.org/bots/api#setwebhook.
 
 ## CRM va Meta Lead Ads
+CRM → Lidlar bo‘limida hisobot sanasini tanlang yoki “Bugun”ni bosing. Tushgan lidlar Toshkent vaqtidagi kelish sanasi, sotuvlar esa kartadagi sotuv sanasi bo‘yicha hisoblanadi. “Sotuv” bosqichida tannarx va sotuv narxini butun so‘mda kiriting. Foyda sotuv narxidan tannarxni ayirish orqali hisoblanadi. Ikkala narx ham kiritilmaguncha sotuv faqat soniga qo‘shiladi. Bu hisob moliya bo‘limiga yozilmaydi.
+
+Meta importida faqat oxirgi 24 soatda tushgan, CRMga birinchi marta qo‘shilgan lidlar haqida Telegram xabari yuboriladi. Avval saqlangan kartani “Telegramimga yuborish” orqali o‘z shaxsiy bot chatingizga yuborishingiz mumkin.
+
 CRM voronkasi kartochkani bosib tahrirlanadi. Mas’ul xodim CRM ruxsatiga ega platforma foydalanuvchilari ro‘yxatidan tanlanadi. Qayta bog‘lanish sanasi kalendar orqali belgilanadi; bajarilgan vazifani belgilang yoki keyingi sanaga ko‘chiring. Sana filtri tanlangan kunning lidlarini ko‘rsatadi.
 
 Toshkent vaqti bo‘yicha qayta aloqa sanasi va soatini belgilang. Xodim botga telefon raqami orqali bog‘langan bo‘lishi kerak. Yangi lid va eslatma tugmalaridan yoki shaxsiy chatda `/crm`, `/crm Ali` orqali ishlang. Mas’ulsiz lid birinchi amalni bajargan xodimga biriktiriladi. Qayta aloqa uchun botning savoliga `25.12.2027 14:30` shaklida kelajakdagi vaqtni yozing. Gaplashildi tugmasi rejalashtirilgan vazifani bajarilgan deb belgilaydi.

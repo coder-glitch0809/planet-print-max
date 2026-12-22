@@ -246,6 +246,16 @@
         </div>
         <div class="card panel">
           <h3 id="crmInbox">Lidlar</h3>
+          <section class="crm-daily" aria-label="Kunlik hisob">
+            <div class="crm-day-controls">
+              <label>Hisobot sanasi<input type="date" id="crmDay"></label>
+              <button type="button" id="crmToday">Bugun</button>
+              <button type="button" class="ghost" id="crmAllDays">Barcha kunlar</button>
+              <label>Ro‘yxatda ko‘rsatish<select id="crmDayMode"><option value="receivedDate">Tushgan lidlar</option><option value="saleDate">Sotuvlar</option></select></label>
+            </div>
+            <div id="crmTotals" aria-live="polite"></div>
+            <small id="crmDayNote"></small>
+          </section>
           <div id="crmQueues" class="crm-queues"></div>
           <details id="crmFilters"><summary>Manba va reklama filtrlari</summary><div class="crm-controls">
             <label>Lidlar<select id="crmChannelFilter"><option value="paid">Target reklamasi</option><option value="unknown">Meta · manba aniqlanmagan</option><option value="organic">Meta · organik</option><option value="other">Sayt, Direct va boshqa</option><option value="" selected>Barcha manbalar</option></select></label>

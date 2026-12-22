@@ -1,6 +1,22 @@
 ﻿const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+test('daily CRM totals separate arrival from sale and exclude incomplete prices', () => {
+  const source = require('node:fs').readFileSync(require.resolve('../app.js'),'utf8');
+  const elements = {crmDayMode:{value:'receivedDate'},crmTotals:{},crmDayNote:{}};
+  const report = require('node:vm').runInNewContext(source.slice(source.indexOf('const crmSum ='),source.indexOf('function crmChangeDay'))+'\ncrmDailyReport',{crmEl:key=>elements[key]});
+  const leads=[
+    {id:1,receivedDate:'2026-12-21',saleDate:'2026-12-23',status:'Sotuv',costPrice:1000000,salePrice:1500000,profit:500000},
+    {id:2,receivedDate:'2026-12-23',status:'Yangi'},
+    {id:3,receivedDate:'2026-12-22',saleDate:'2026-12-23',status:'Sotuv',costPrice:2000000,profit:null}
+  ];
+  assert.deepEqual(report(leads,'2026-12-23').map(l=>l.id),[2]);
+  assert.match(elements.crmTotals.innerHTML.replace(/\s/g,''),/Foyda<strong>500000/);
+  assert.match(elements.crmDayNote.textContent,/1 ta sotuv/);
+  elements.crmDayMode.value='saleDate';
+  assert.deepEqual(report(leads,'2026-12-23').map(l=>l.id),[1,3]);
+  assert.equal(report(leads,'2026-12-21').length,0);
+});
 test('CRM permissions, lead updates and webhook rejection', async t => {
  const app = express(); app.use(express.json());
  const messages = [];
@@ -29,6 +45,21 @@ test('CRM permissions, lead updates and webhook rejection', async t => {
  assert.equal((await crm.sendReminders()).sent,0);
  await request('/leads/'+created.body.id,'PATCH',{status:'Yangi',followUpDate:'2999-01-01',ownerId:'staff1',followUpDone:false});
  assert.equal((await crm.sendReminders()).sent,0);
+ const edit=body=>request('/leads/'+created.body.id,'PATCH',body);
+ const read=async()=> (await request('')).body.leads[0];
+ assert.equal((await edit({status:'Sotuv',costPrice:'1.000.000',salePrice:'1 500 000'})).status,200);
+ const sold=await read();
+ assert.equal(sold.profit,500000);
+ assert.equal(sold.saleDate,data.today);
+ assert.equal(sold.receivedDate,data.today);
+ assert.equal((await edit({saleDate:'2026-02-30'})).status,400);
+ assert.equal((await edit({salePrice:'12.34'})).status,400);
+ await edit({salePrice:0});
+ assert.equal((await read()).profit,-1000000);
+ await edit({costPrice:''});
+ assert.equal((await read()).profit,null);
+ await edit({status:'Kutishda'});
+ assert.equal((await read()).saleDate,'');
 });
 
 test('channel settings are encrypted, redacted and preserved on blank secret updates', async t => {
@@ -176,7 +207,7 @@ test('Instagram webhook, Telegram actions and CRM share the same lead', async t 
   const authRequired = (req,res,next)=>{ req.user=user; next(); };
   const crm = require('../crm')(app,{authRequired,canAccess:()=>true,getDb:()=>null,memoryAllowed:true,
     getRecipients:()=>staff.crmRecipients(),deliverTask:(...args)=>staff.deliverCRMTask(...args),
-    getEmployees:()=>staff.crmEmployees(),notifyLead:l=>staff.sendCRMLeadNotification(l)});
+    getEmployees:()=>staff.crmEmployees(),notifyLead:(...args)=>staff.sendCRMLeadNotification(...args)});
   const designer={id:'d',role:'designer',phone:'998901234560',username:'Nodira'};
   const worker={id:'w',role:'worker',phone:'998901234561',username:'Karim'};
   const staff = require('../telegram-staff').createTelegramStaff({app,crm,authRequired,superAdminRequired:authRequired,
@@ -201,6 +232,9 @@ test('Instagram webhook, Telegram actions and CRM share the same lead', async t 
   assert.equal(initial.messages.length,1);
   assert.equal(sent.filter(m=>m.reply_markup?.inline_keyboard).length,1);
   const buttons=sent.at(-1).reply_markup.inline_keyboard;
+  assert.equal((await api('crm/leads/'+initial.id+'/telegram-self',{accountId:'d'})).status,200);
+  assert.equal(String(sent.at(-1).chat_id),'7');
+  sent.pop();
   const click=(button,id=7)=>tg({callback_query:{id:'1',from:{id},message:{chat:{id,type:'private'}},data:button.callback_data}});
   await click(buttons[0][1],9);
   assert.equal((await list())[0].status,'Yangi');
@@ -345,6 +379,7 @@ test('four simultaneous Meta ads keep separate attribution and notify only once 
 });
 
 test('Meta form import follows cursors and preserves edited Instagram leads', async t => {
+  const alerts=[];
   const env={META_AD_ACCOUNT_ID:'act_99',META_ADS_TOKEN:'stats-test',META_APP_ID:'1',META_PAGE_ID:'2',META_APP_SECRET:'test',META_PAGE_TOKEN:'test',META_VERIFY_TOKEN:'test',META_GRAPH_VERSION:'v27.0'};
   for(const [key,value] of Object.entries(env)){
     const old=process.env[key];
@@ -352,7 +387,8 @@ test('Meta form import follows cursors and preserves edited Instagram leads', as
     process.env[key]=value;
   }
   const app=express(); app.use(express.json());
-  require('../crm')(app,{authRequired:(req,res,next)=>{req.user={role:'super_admin'};next();},canAccess:()=>true,getDb:()=>null,memoryAllowed:true});
+  require('../crm')(app,{authRequired:(req,res,next)=>{req.user={role:'super_admin'};next();},canAccess:()=>true,getDb:()=>null,memoryAllowed:true,
+    notifyLead:async l=>{alerts.push(l.id);return {sent:1,failed:0};}});
   const server=app.listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
   t.after(()=>server.close());
@@ -366,8 +402,8 @@ test('Meta form import follows cursors and preserves edited Instagram leads', as
     assert.ok(url.searchParams.get('fields').includes('adset_id'));
     return Response.json({data:[
       {id:'4',platform:'ig',campaign_id:'88',campaign_name:'Banner',adset_id:'55',adset_name:'Toshkent',ad_id:'77',ad_name:'Video',field_data:[{name:'full_name',values:['Ali']}]},
-      {id:'5',platform:'ig',is_organic:true,ad_id:'77'},
-      {id:'6',platform:'fb'}
+      {id:'5',platform:'ig',is_organic:true,ad_id:'77',created_time:'2020-01-01T19:01:00Z'},
+      {id:'6',platform:'fb',created_time:new Date(Date.now()-60000).toISOString()}
     ]});
   });
   const api=(route,body,method='POST')=>request('http://127.0.0.1:'+server.address().port+'/api/crm'+route,{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)}).then(r=>r.json());
@@ -376,7 +412,9 @@ test('Meta form import follows cursors and preserves edited Instagram leads', as
   assert.equal((await api('/import',params)).added,3);
   await api('/leads/meta-4',{status:'Kutishda',notes:'Test'},'PATCH');
   assert.equal((await api('/import',params)).added,0);
+  assert.deepEqual(alerts,['meta-6']);
   const {leads}=await api('',undefined,'GET');
+  assert.equal(leads.find(l=>l.id==='meta-5').receivedDate,'2020-01-02');
   assert.equal(leads.length,3);
   const [paid]=leads.filter(l=>l.channel==='paid');
   assert.deepEqual(leads.map(l=>l.channel).sort(),['organic','paid','unknown']);

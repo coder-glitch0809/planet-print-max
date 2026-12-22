@@ -1138,17 +1138,19 @@ function createTelegramStaff({ app, crm, authRequired, superAdminRequired, teleg
     if (!link) throw Error('Masul xodim Telegramga ulanmagan');
     await sendText(link.chatId, h(text), crmButtons(id));
   }
-  async function sendCRMLeadNotification(lead) {
+  async function sendCRMLeadNotification(lead, onlyAccount) {
     if (!process.env.TELEGRAM_BOT_TOKEN || !lead) return { sent: 0, failed: 0 };
     const ctx = await context();
     const recipients = ctx.users.filter(u => u.role !== "client" && (u.role === "super_admin" || accountPermissions(u).includes("crm")));
     const chatIds = new Set();
     for (const user of recipients) {
+      if (onlyAccount && user.id !== onlyAccount) continue;
       const link = ctx.live.find(b => b.accountId === user.id && privateLink(b));
       if (link?.chatId) chatIds.add(String(link.chatId));
     }
     const lines = [
       "🔥 <b>Yangi lid (CRM)</b>",
+      ...(lead.createdAt ? ['📅 '+new Date(lead.createdAt).toLocaleString('ru-RU',{timeZone:'Asia/Tashkent',dateStyle:'short',timeStyle:'short'})+' (Toshkent)'] : []),
       `👤 Ism: <b>${h(lead.name || "Mijoz")}</b>`,
       `📞 Telefon: <b>${h(lead.phone || "-")}</b>`,
       `📌 Manba: ${h(lead.source || "Sayt")}`
