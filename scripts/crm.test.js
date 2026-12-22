@@ -47,6 +47,39 @@ test('channel settings are encrypted, redacted and preserved on blank secret upd
  assert.equal((await request('GET')).body.secrets.META_PAGE_TOKEN,true);
 });
 
+test('three-field Meta setup discovers the page and keeps the verification token private and stable', async t=>{
+  const app=express(), http=fetch;
+  app.use(express.json());
+  let stored;
+  const db={collection:()=>({doc:()=>({get:async()=>({exists:!!stored,data:()=>stored}),set:async value=>{stored=value;}})})};
+  require('../crm')(app,{authRequired:(req,res,next)=>{req.user={role:req.get('role')};next();},canAccess:()=>true,getDb:()=>db,encryptionSecret:'test'});
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>server.close());
+  const api=(path,method,body,role='super_admin')=>http('http://127.0.0.1:'+server.address().port+'/api/crm/'+path,{
+    method,headers:{role,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  t.mock.method(global,'fetch',async(url,options)=>{
+    assert.equal(url.hostname,'graph.facebook.com');
+    assert.equal(url.pathname,'/v27.0/me');
+    assert.ok(url.searchParams.get('appsecret_proof'));
+    return Response.json(options.headers.Authorization==='Bearer good' ? {id:'789',category:'Print',name:'Test'} : {error:{code:190}});
+  });
+  const setup={setup:'leadgen',META_APP_ID:'123',META_APP_SECRET:'secret',META_PAGE_TOKEN:'good'};
+  assert.equal((await api('channel','PUT',setup)).status,200);
+  const settings=await (await api('channel','GET')).json();
+  assert.equal(settings.values.META_PAGE_ID,'789');
+  assert.deepEqual(settings.missing,[]);
+  assert.equal((await api('channel/verify-token','POST',undefined,'manager')).status,403);
+  const token=async()=> (await (await api('channel/verify-token','POST')).json()).token;
+  const first=await token();
+  assert.match(first,/^[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(settings).includes(first));
+  assert.equal((await api('channel','PUT',{...setup,META_PAGE_TOKEN:'bad'})).status,502);
+  assert.equal((await api('channel','PUT',{setup:'leadgen'})).status,200);
+  assert.equal(await token(),first);
+  assert.equal(await (await api('meta/webhook?hub.mode=subscribe&hub.verify_token='+first+'&hub.challenge=42','GET')).text(),'42');
+});
+
 test('public lead triggers Telegram notifyLead and public-config never leaks secrets', async t => {
   const notified = [];
   const app = express(); app.use(express.json());

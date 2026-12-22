@@ -1963,6 +1963,8 @@ const TOKEN_KEY = "pp_token_v1";
       }
     }
     function logout() {
+      crmEl('crmChannelForm').reset();
+      crmEl('crmWebhookSetup').hidden = true;
       crmEl('crmChannelFilter').value = '';
       ++crmRequest;
       crmData = {leads:[],statuses:[]};
@@ -2605,7 +2607,7 @@ async function loadCRM() {
     crmData = result;
     crmOptions('crmOwner',[['-','Mas’ulsiz'],...result.employees.map(u=>[u.id,u.name])]);
     updateAdFilters();
-    crmEl('crmConnection').textContent = crmData.configured ? `Meta sozlangan · Sahifa: ${crmData.pageId}. Ulanishni tekshiring.` : 'Meta ulanmagan: serverda Meta kalitlari va sahifa ID sozlanishi kerak.';
+    crmEl('crmConnection').textContent = crmData.configured ? `Meta sozlangan · Sahifa: ${crmData.pageId}. Ulanishni tekshiring.` : 'Facebook va Instagram reklama anketalari uchun uchta maydonni to‘ldiring.';
     crmOptions('crmFilter',result.statuses.map(s=>[s,crmStage(s)]));
     renderCRM();
   } catch(e) { if (request !== crmRequest) return; crmEl('crmMessage').textContent = e.message; }
@@ -2737,7 +2739,7 @@ crmEl('crmSearch').addEventListener('input', renderCRM);
 crmEl('crmFilter').addEventListener('change', renderCRM);
 crmEl('crmRefresh').addEventListener('click', loadCRM);
 crmEl('crmCheck').addEventListener('click', async () => {
-  crmEl('crmMessage').textContent = 'Tekshirilmoqda?';
+  crmEl('crmMessage').textContent = 'Tekshirilmoqda…';
   try { const r = await apiRequest('/api/crm/check', { method: 'POST' }); crmEl('crmMessage').textContent = `${r.name}: ${r.subscribed ? 'leadgen obunasi faol' : 'sahifa ochildi, leadgen obunasi tasdiqlanmadi'}`; }
   catch(e) { crmEl('crmMessage').textContent = e.message; }
 });
@@ -2755,15 +2757,27 @@ async function loadCRMChannel() {
   try {
     const data = await apiRequest('/api/crm/channel');
     const form = crmEl('crmChannelForm');
-    for (const [key, value] of Object.entries(data.values)) form.elements[key].value = value;
+    for (const [key, value] of Object.entries(data.values)) if (form.elements[key]) form.elements[key].value = value;
     for (const [key, saved] of Object.entries(data.secrets)) {
+      if (!form.elements[key]) continue;
       form.elements[key].value = '';
-      form.elements[key].placeholder = saved ? 'Saqlangan' : 'Kiritish kerak';
+      form.elements[key].placeholder = saved ? 'Saqlangan · o‘zgartirmasangiz bo‘sh qoldiring' : 'Kiritilmagan';
       form.elements[key].required = !saved && !['META_ADS_TOKEN','META_CAPI_TOKEN'].includes(key);
     }
-    crmEl('crmChannelStatus').textContent = data.missing.length ? 'Kanal sozlanmagan: ' + data.missing.join(', ') : 'Kanal sozlamalari saqlangan. Obuna va test lid bilan tekshiring.';
+    crmEl('crmWebhookSetup').hidden = !!data.missing.length;
+    crmEl('crmChannelStatus').textContent = data.missing.length ? '' : 'Sahifa ID va API versiyasi saqlangan. Webhookni tekshiring.';
   } catch (e) { crmEl('crmChannelStatus').textContent = e.message; }
 }
+async function copyMetaValue(verify) {
+  const output = crmEl('crmChannelStatus');
+  try {
+    const value = verify ? (await apiRequest('/api/crm/channel/verify-token',{method:'POST'})).token : crmEl('crmCallback').textContent;
+    await navigator.clipboard.writeText(value);
+    output.textContent = (verify ? 'Verify Token' : 'Callback URL')+' nusxalandi. Meta Webhooks oynasiga joylang.';
+  } catch(e) { output.textContent='Nusxalanmadi. Brauzerda nusxalash ruxsatini va ulanishni tekshiring.'; }
+}
+crmEl('crmCopyUrl').onclick = ()=>copyMetaValue(false);
+crmEl('crmCopyVerify').onclick = ()=>copyMetaValue(true);
 crmEl('crmChannelForm').addEventListener('submit', async event => {
   event.preventDefault(); const form = event.target, button = form.querySelector('button'); button.disabled = true;
   try {

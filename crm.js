@@ -41,14 +41,28 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     const db = getDb();
     if (!db) fail('Kanalni saqlash uchun Firebase bazasi ulangan bo‘lishi kerak.',503);
     const values = Object.fromEntries(keys.map(k => [k, String(req.body[k] || env()[k] || '').trim()]));
+    if (keys.some(k => values[k].length > 4096)) fail('Maydon qiymati juda uzun.');
+    const simple = req.body.setup === 'leadgen';
+    if (simple) {
+      if (!/^\d+$/.test(values.META_APP_ID) || !values.META_APP_SECRET || !values.META_PAGE_TOKEN) fail('App ID, App Secret va Page Access Token kiriting.');
+      if (env().META_APP_ID && env().META_APP_ID !== values.META_APP_ID && (!req.body.META_APP_SECRET?.trim() || !req.body.META_PAGE_TOKEN?.trim())) fail('Yangi ilova uchun ikkala kalitni qayta kiriting.');
+      values.META_GRAPH_VERSION ||= 'v27.0';
+      values.META_VERIFY_TOKEN ||= crypto.randomBytes(32).toString('hex');
+      const page = await context.run(values, () => graph('me','id,name,category'));
+      if (!/^\d+$/.test(page.id) || !page.category) fail('Facebook sahifasi topilmadi. Page Access Tokenni tekshiring.');
+      values.META_PAGE_ID = String(page.id);
+    }
     if (values.META_AD_ACCOUNT_ID && !/^(act_)?\d+$/.test(values.META_AD_ACCOUNT_ID)) fail('Ads hisob ID noto‘g‘ri.');
     if (values.META_INSTAGRAM_ID && !/^\d{1,24}$/.test(values.META_INSTAGRAM_ID)) fail('Instagram ID raqam bo‘lishi kerak.');
     if (required.some(k => !values[k])) fail('Majburiy maydonlarni to‘ldiring: ' + required.filter(k => !values[k]).join(', '));
     if (!/^v\d+\.\d+$/.test(values.META_GRAPH_VERSION)) fail('API versiyasi v27.0 kabi formatda bo‘lishi kerak.');
     if (!['META_APP_ID','META_PAGE_ID'].every(k => /^\d+$/.test(values[k]))) fail('App ID va Page ID faqat raqamlardan iborat bo‘lsin.');
-    if (keys.some(k => values[k].length > 4096)) fail('Maydon qiymati juda uzun.');
     await db.collection('crm_private').doc('meta').set(encrypt(values));
     res.json({ ok: true });
+  }));
+  app.post('/api/crm/channel/verify-token', authRequired, guard, admin, wrap(async (_req,res) => {
+    if (!env().META_VERIFY_TOKEN) fail('Avval Meta sozlamalarini saqlang.');
+    res.set('Cache-Control','no-store').json({token:env().META_VERIFY_TOKEN});
   }));
   const collection = () => { const db = getDb(); if (!db && !memoryAllowed) throw Error('Database unavailable'); return db?.collection('crm_leads'); };
   const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year:'numeric',month:'2-digit',day:'2-digit' }).format(new Date());
@@ -82,17 +96,19 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     } else if (!create || !memory.has(id)) memory.set(id, { ...memory.get(id), ...value });
   }
   async function graph(id, fields, subscribe = false, edge = '', after = '') {
-    const missing = required.filter(k => !env()[k]);
+    const missing = required.filter(k => !env()[k] && !(id==='me' && k==='META_PAGE_ID'));
     if (missing.length) fail('Meta kanali sozlanmagan. Yetishmayapti: ' + missing.join(', '));
     if (!/^v\d+\.\d+$/.test(env().META_GRAPH_VERSION || '')) fail('Meta Graph API versiyasi noto‘g‘ri.');
     const url = new URL(`https://graph.facebook.com/${env().META_GRAPH_VERSION}/${encodeURIComponent(id)}${subscribe ? '/subscribed_apps' : edge}`);
     url.searchParams.set('fields', fields);
+    if (id==='me') url.searchParams.set('appsecret_proof',crypto.createHmac('sha256',env().META_APP_SECRET).update(env().META_PAGE_TOKEN).digest('hex'));
     if (edge) url.searchParams.set('limit','50');
     if (after) url.searchParams.set('after',after);
     const response = await fetch(url, { method: subscribe ? 'POST' : 'GET', headers: { Authorization: `Bearer ${env().META_PAGE_TOKEN}`, ...(subscribe ? {'Content-Type':'application/x-www-form-urlencoded'} : {}) }, ...(subscribe ? { body: 'subscribed_fields=leadgen' } : {}), signal: AbortSignal.timeout(10000) });
     const data = await response.json();
     if (!response.ok || data.error) {
       const code = Number(data.error?.code);
+      if (id==='me' && code===100) fail('Sahifa tasdiqlanmadi. App Secret va Page Access Token bir ilovaga tegishli ekanini tekshiring.',502);
       fail(code === 190 ? 'Meta tokeni yaroqsiz yoki muddati tugagan. Yangi Page Access Token kiriting.' : [10,200].includes(code) ? 'Meta ruxsati yetarli emas: leads_retrieval va pages_manage_metadata hamda sahifaga kirishni tekshiring.' : `Meta so‘rovni rad etdi (kod ${code || response.status}). Page ID, App ID va token shu sahifaga tegishli ekanini tekshiring.`, 502);
     }
     return data;

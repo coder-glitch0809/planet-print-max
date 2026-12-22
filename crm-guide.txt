@@ -19,10 +19,10 @@ Vercel’da mavjud jadval kuniga bir marta ishlaydi. Aniq vaqtli eslatmalar uchu
 
 2. Meta’ni birinchi marta ulash
 
-① Planet Print → CRM → Meta Ads sozlamalari va import. Meta App ID, App Secret, Facebook Page ID, Ads Manager hisob ID, Graph API versiyasi va Page Access Token kiriting. Verify Token uchun maxfiy qiymat tanlang. Saqlang.
+① Planet Print → CRM → Meta Ads · target lidlarini ulash. App ID, App Secret va Page Access Token kiriting. “Sahifani tekshirish va saqlash”ni bosing.
 ② Meta Business’da sahifa va reklama hisobiga kirishni, Leads Access ruxsatini tekshiring. Token ruxsatlarini tekshiring — leads_retrieval, ads_management, pages_read_engagement, pages_show_list, pages_manage_ads va webhook uchun pages_manage_metadata. Statistika ochilmasa, Ads uchun alohida ruxsatli token kiriting.
-③ Meta for Developers → ilova → Webhooks → Page. CRMdan Callback URL ni ko‘chiring. U /api/crm/meta/webhook bilan tugaydi. Ayni Verify Token bilan tasdiqlang va leadgen hodisasini yoqing.
-④ CRMda “Sahifani leadgen kanaliga ulash” → “Meta ulanishini tekshirish”. Oldingi anketalar uchun “Ads Manager · anketalardagi lidlarni sinxronlash”ni bosing.
+③ Meta for Developers → ilova → Webhooks → Page. CRMdan Callback URL ni ko‘chiring. U /api/crm/meta/webhook bilan tugaydi. CRMdagi “Verify Token ni nusxalash” tugmasidan olingan qiymat bilan tasdiqlang va leadgen hodisasini yoqing.
+④ CRMda “Sahifani ulash” → “Ulanishni tekshirish”. Oldingi anketalar uchun “Eski lidlarni olish”ni bosing.
 ⑤ Ilova real lidlar uchun Live rejimida va tegishli ruxsatlar tasdiqlanganini tekshiring. Meta test vositasida sahifa va formani tanlab test lid yarating. CRM → Barcha manbalar orqali tekshiring.
 https://developers.facebook.com/tools/lead-ads-testing/
 

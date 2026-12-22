@@ -200,41 +200,47 @@
           <div class="section-heading"><h2>CRM</h2><button type="button" id="crmRefresh" class="ghost">Yangilash</button></div>
           <p id="crmMessage" role="status"></p>
           <details id="crmChannel" class="hidden">
-            <summary>Meta Ads sozlamalari va import</summary>
+            <summary>Meta Ads · target lidlarini ulash</summary>
             <p id="crmConnection" role="status"></p>
-            <button type="button" id="crmCheck">Meta ulanishini tekshirish</button>
-            <a href="https://adsmanager.facebook.com/" target="_blank" rel="noopener noreferrer">Meta Ads Manager ↗</a>
-            <p>Facebook va Instagram reklamasidagi Instant Form lidlari Facebook sahifasi orqali keladi. Events Manager piksel sozlamasi bu ulanishni almashtirmaydi.</p>
-            <p id="crmChannelStatus" role="status"></p>
-            <form id="crmChannelForm" class="crm-grid" autocomplete="off">
-              <label>Meta App ID<input name="META_APP_ID" inputmode="numeric" required></label>
+            <form id="crmChannelForm" autocomplete="off">
+              <input type="hidden" name="setup" value="leadgen">
+              <p><strong>1. Facebook sahifasini tanlang</strong></p>
+              <p><a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener noreferrer">Meta Developers</a> → ilovangiz → App settings → Basic bo‘limidan App ID va App Secret ni oling.</p>
+              <p><a href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noopener noreferrer">Graph API Explorer</a>’da shu ilovani va reklama berilgan Facebook sahifasini tanlang. Page Access Token oling. Sahifadagi lidlarga kirish, leads_retrieval va pages_manage_metadata ruxsatlarini tekshiring.</p>
+              <div class="crm-grid">
+                <label>App ID<input name="META_APP_ID" inputmode="numeric" pattern="[0-9]+" required></label>
+                <label>App Secret<input type="password" name="META_APP_SECRET" autocomplete="new-password" required></label>
+                <label>Page Access Token<input type="password" name="META_PAGE_TOKEN" autocomplete="new-password" required></label>
+              </div>
+              <details><summary>Qo‘shimcha sozlamalar · statistika, Direct va sayt</summary>
+                <p>Target anketalari uchun bu bo‘limni bo‘sh qoldiring.</p>
+                <div class="crm-grid">
               <label>Instagram professional hisob ID<input name="META_INSTAGRAM_ID" inputmode="numeric" placeholder="Direct va izohlar uchun"></label>
-              <label>Facebook Page ID<input name="META_PAGE_ID" inputmode="numeric" required></label>
-              <label>Graph API versiyasi<input name="META_GRAPH_VERSION" placeholder="v27.0" required></label>
               <label>Ads Manager hisob ID<input name="META_AD_ACCOUNT_ID" placeholder="123456789"></label>
               <label>Ads statistikasi uchun Access Token (ixtiyoriy)<input type="password" name="META_ADS_TOKEN" autocomplete="new-password"></label>
               <label>Meta Pixel ID (ixtiyoriy)<input name="META_PIXEL_ID" inputmode="numeric" placeholder="Pixel ID"></label>
-              <label>App Secret<input type="password" name="META_APP_SECRET" autocomplete="new-password"></label>
-              <label>Page Access Token<input type="password" name="META_PAGE_TOKEN" autocomplete="new-password"></label>
-              <label>Webhook Verify Token<input type="password" name="META_VERIFY_TOKEN" autocomplete="new-password"></label>
               <label>Conversions API Token (ixtiyoriy)<input type="password" name="META_CAPI_TOKEN" autocomplete="new-password"></label>
               <label>Sayt Telegram havolasi<input name="SITE_TELEGRAM_URL" placeholder="https://t.me/..."></label>
               <label>Sayt WhatsApp havolasi<input name="SITE_WHATSAPP_URL" placeholder="https://wa.me/998..."></label>
               <label>Sayt telefon raqami<input name="SITE_PHONE" placeholder="+998901234567"></label>
               <label>Sayt Instagram havolasi<input name="SITE_INSTAGRAM_URL" placeholder="https://instagram.com/..."></label>
-              <button type="submit">Kanalni saqlash</button>
+                </div>
+              </details>
+              <button type="submit">Sahifani tekshirish va saqlash</button>
             </form>
-            <p>Saqlangan maxfiy maydonni bo‘sh qoldirsangiz, avvalgi qiymat saqlanadi.</p>
-            <ol>
-              <li><a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener noreferrer">Meta Developers</a> ichida ilova yarating yoki mavjud ilovani oching. App ID va App Secretni kiriting.</li>
-              <li>Facebook Page ID va shu ilova orqali olingan Page Access Tokenni kiriting. Token uchun leads_retrieval va pages_manage_metadata ruxsatlari hamda sahifadagi lidlarga kirish kerak.</li>
-              <li>O‘zingiz tanlagan maxfiy Verify Tokenni kiriting va kanalni saqlang.</li>
-              <li>Meta ilovasida Webhooks → Page bo‘limiga ushbu Callback URL va ayni Verify Tokenni kiriting: <code id="crmCallback"></code>. leadgen hodisasini tanlang.</li>
-              <li>Quyidagi tugma bilan sahifani ulang, keyin “Meta ulanishini tekshirish”ni bosing va test lid yuboring.</li>
-            </ol>
-            <p>Direct va izohlar uchun Instagram hisob ID sini kiriting. Meta ilovasida Instagram uchun ham yuqoridagi URL va Verify Token bilan messages va comments hodisalariga obuna bo‘ling.</p>
-            <button type="button" id="crmImport">Ads Manager · anketalardagi lidlarni sinxronlash</button>
-            <button id="crmSubscribe" type="button">Sahifani leadgen kanaliga ulash</button>
+            <p id="crmChannelStatus" role="status"></p>
+            <div id="crmWebhookSetup" hidden>
+              <p><strong>2. Meta ilovasida Webhooks → Page bo‘limini oching</strong></p>
+              <p>Callback URL <code id="crmCallback"></code></p>
+              <button type="button" class="ghost" id="crmCopyUrl">URL ni nusxalash</button>
+              <button type="button" class="ghost" id="crmCopyVerify">Verify Token ni nusxalash</button>
+              <p>URL va Verify Token ni Meta’da kiriting, Verify and save ni bosing va leadgen hodisasini yoqing.</p>
+              <p><strong>3. Sahifani ulang va sinang</strong></p>
+              <button id="crmSubscribe" type="button">Sahifani ulash</button>
+              <button type="button" id="crmCheck">Ulanishni tekshirish</button>
+              <a href="https://developers.facebook.com/tools/lead-ads-testing/" target="_blank" rel="noopener noreferrer">Test lid yaratish ↗</a>
+              <p><button type="button" class="ghost" id="crmImport">Eski lidlarni olish</button></p>
+            </div>
           </details>
         </div>
         <div class="card panel">
