@@ -581,7 +581,7 @@ function createTelegramStaff({ app, crm, authRequired, superAdminRequired, teleg
     try {
       const ctx = await context();
       const accountRows = ctx.users.map(user => {
-        const connection = ctx.live.find(b => b.accountId === user.id);
+        const connection = ctx.live.find(b => b.accountId === user.id && privateLink(b));
         return { id: user.id, name: user.username, role: user.role, roleName: ROLE_NAMES[user.role] || user.role, phone: user.phone || "", chatId: connection?.chatId || "" };
       });
       const accountPhones = new Set(ctx.users.map(u => normalizePhone(u.phone)).filter(Boolean));
@@ -1002,20 +1002,59 @@ function createTelegramStaff({ app, crm, authRequired, superAdminRequired, teleg
     } catch (error) { res.status(502).json({ error: error.message || "Hisobot yuborilmadi." }); }
   });
 
-  function crmButtons(id) {
-    const button = (text, action) => ({text,callback_data:'crm:'+action+':'+id});
+  const shortKey = value => crypto.createHash('sha256').update(value).digest('hex').slice(0,16);
+  const privateLink = b => /^[1-9]\d*$/.test(b.chatId) && String(b.chatId)===String(b.userId);
+  async function crmRecipients() {
+    const ctx = await context(), people = new Map();
+    for (const b of ctx.live.filter(privateLink)) {
+      const user = ctx.users.find(u=>u.id===b.accountId);
+      const worker = !user && staffPeople(ctx.fin).find(p=>p.kind==='worker' && p.phone===b.phone);
+      if (!worker && !['designer','worker'].includes(user?.role)) continue;
+      const name = worker?.name || user?.username;
+      const role = worker?.title || (user?.role==='designer'?'Dizayner':'Ishchi');
+      if (name) people.set(b.chatId,{key:shortKey([b.accountId,b.chatId,b.phone].join('|')),chatId:b.chatId,name,role});
+    }
+    return [...people.values()];
+  }
+  async function deliverCRMTask(person,l) {
+    const text = ['📋 Yangi topshiriq',l.name,l.workTitle || l.service,
+      l.address && 'Manzil: '+l.address,l.dimensions && 'O‘lcham: '+l.dimensions,
+      l.notes && 'Izoh: '+l.notes,'Mas’ul: '+(l.owner || l.tasks[0].by)].filter(Boolean).join('\n');
+    await telegramApi('sendMessage',{chat_id:person.chatId,text,protect_content:true,disable_web_page_preview:true});
+  }
+  function crmButtons(id,status) {
+    const button = (text,action) => ({text,callback_data:'crm:'+action+':'+id});
+    const details = [button('📝 Izoh','note'),button('📍 Manzil','addr'),button('📐 O‘lcham','size')];
+    if (status==='Sotuv') return {inline_keyboard:[details,[button('👤 Ishni topshirish','work')]]};
     return {inline_keyboard:[
       [button('✅ Gaplashildi','yes'),button('📵 Gaplashilmadi','no')],
-      [button('⏳ Kutishda','wait'),button('📅 Qayta aloqa','date')]
+      [button('⏳ Kutishda','wait'),button('📅 Qayta aloqa','date')],details,
+      [button('☑ Tasdiqlandi','ok'),button('💰 Sotuv','sale')]
     ]};
+  }
+  function crmCard(l) {
+    return [l.name,l.phone,l.status,l.source,l.owner || 'Mas’ulsiz',l.service || l.workTitle,
+      l.address && '📍 '+l.address,l.dimensions && '📐 '+l.dimensions,l.notes && '📝 '+l.notes,
+      l.followUpDate && '📅 '+l.followUpDate+' '+(l.followUpTime || '09:00')+(l.followUpDone?' ✓':''),
+      ...(l.tasks || []).slice(0,4).map(t=>t.role+' · '+t.recipient+' · '+t.state)].filter(Boolean).join('\n');
+  }
+  async function chooseWorker(chatId,lead) {
+    const recipients = await crmRecipients();
+    if (!recipients.length) return sendText(chatId,'Sotuv saqlandi. Ulangan ishchi yoki dizayner yo‘q. Xodim shaxsiy botda /start orqali telefonini ulasin.');
+    const ref = shortKey(lead.id+'|'+(lead.revision || ''));
+    for (let i=0;i<recipients.length;i+=40) {
+      const inline_keyboard = recipients.slice(i,i+40).map(p=>[{text:p.role+' · '+p.name,callback_data:'job:'+ref+':'+p.key}]);
+      await sendText(chatId,h(lead.name)+' · Kimga yuborilsin? Tanlangan xodimga ism, ish, manzil, o‘lcham va izoh yuboriladi.',{inline_keyboard});
+    }
   }
   async function handleCRM(update) {
     const cb = update?.callback_query, msg = cb?.message || update?.message;
     const from = cb?.from || msg?.from;
-    const match = cb ? /^crm:(yes|no|wait|date):([\w-]+)$/.exec(cb.data)
-      : msg?.reply_to_message?.from?.is_bot && /^CRM #([\w-]+)\n/.exec(msg.reply_to_message.text);
-    const command = !cb && /^\/crm(?:\s+(.+))?$/i.exec(String(msg?.text || '').trim());
-    if (!match && !command) return false;
+    const match = cb ? /^crm:(yes|no|wait|date|note|addr|size|ok|sale|work):([\w-]+)$/.exec(cb.data)
+      : msg?.reply_to_message?.from?.is_bot && /^CRM #([\w-]+)(?: (note|addr|size|date))?\n/.exec(msg.reply_to_message.text);
+    const job = cb && /^job:([a-f0-9]{16}):([a-f0-9]{16})$/.exec(cb.data);
+    const command = !cb && /^\/(crm|sotuv|tasdiq)(?:\s+(\d+):)?(?:\s+(.+))?$/i.exec(String(msg?.text || '').trim());
+    if (!match && !command && !job) return false;
     const chat = msg?.chat;
     const respond = text => cb ? telegramApi('answerCallbackQuery',{callback_query_id:cb.id,text,show_alert:true}) : sendText(chat.id,h(text));
     if (chat?.type !== 'private' || chat.id !== from?.id || from.is_bot) {
@@ -1024,55 +1063,78 @@ function createTelegramStaff({ app, crm, authRequired, superAdminRequired, teleg
     }
     const ctx = await context();
     const actor = ctx.users.find(u => u.role !== 'client' && (u.role === 'super_admin' || accountPermissions(u).includes('crm')) &&
-      ctx.live.some(b => b.accountId === u.id && b.chatId === String(chat.id) && b.userId === String(from.id)));
+      ctx.live.some(b => b.accountId === u.id && privateLink(b) && String(b.userId) === String(from.id)));
     if (!actor) { await respond('CRM uchun ruxsat kerak.'); return true; }
+    const allowed = l=>!l.ownerId || l.ownerId===actor.id || actor.role==='super_admin';
+    const show = l=>telegramApi('sendMessage',{chat_id:chat.id,text:crmCard(l).slice(0,4000),protect_content:true,disable_web_page_preview:true,
+      ...(l.status==='Rad etildi'?{}:{reply_markup:crmButtons(l.id,l.status)})});
     if (command) {
-      const query = (command[1] || '').toLowerCase();
-      const leads = (await crm.listLeads()).filter(l => (!l.ownerId || l.ownerId === actor.id || actor.role === 'super_admin') &&
-        !['Sotuv','Rad etildi'].includes(l.status) && [l.name,l.phone,l.source].join(' ').toLowerCase().includes(query));
-      await respond('Ochiq lidlar: '+leads.length+'. Oxirgi 5 tasi. Qidirish uchun /crm ism yoki /crm telefon yozing.');
-      for (const l of leads.slice(0,5)) {
-        await sendText(chat.id,h([l.name,l.phone,l.source,l.status,l.owner || 'Mas’ulsiz',
-          l.followUpDate && (l.followUpDate+' '+(l.followUpTime || '09:00')+(l.followUpDone?' ✓':''))].filter(Boolean).join(' · ')),crmButtons(l.id));
-      }
+      const query = (command[3] || '').toLowerCase(), page = Math.max(1,Number(command[2])||1);
+      const status = {tasdiq:'Tasdiqlandi',sotuv:'Sotuv'}[command[1].toLowerCase()];
+      const leads = (await crm.listLeads()).filter(l=>allowed(l) && (!status || l.status===status) &&
+        ([l.name,l.phone,l.source,l.address,l.dimensions,l.status,l.notes,l.campaignName,...(l.tasks || []).map(t=>t.recipient)].join(' ').toLowerCase().includes(query)
+        || (/^[+\d ()-]+$/.test(query) && query.replace(/\D/g,'') && String(l.phone).replace(/\D/g,'').includes(query.replace(/\D/g,'')))));
+      const next = leads.length>page*5 ? '\nKeyingi sahifa: /'+command[1]+' '+(page+1)+': '+query : '';
+      await respond('Lidlar: '+leads.length+'. Qidirish: /crm ism yoki telefon. /tasdiq — tasdiqlangan, /sotuv — sotilgan.'+next);
+      for (const l of leads.slice((page-1)*5,page*5)) await show(l);
       return true;
     }
-    const id = cb ? match[2] : match[1];
-    if (cb && match[1] === 'date') {
-      await telegramApi('answerCallbackQuery',{callback_query_id:cb.id});
-      await sendText(chat.id,'CRM #'+id+'\nQayta aloqa sanasi va vaqtini yuboring (Toshkent). Masalan: 25.12.2026 14:30',{force_reply:true,input_field_placeholder:'KK.OO.YYYY SS:DD'});
-      return true;
-    }
-    const input = {};
-    if (cb) {
-      input.status = {yes:'Bog‘lanildi',no:'Gaplashilmadi',wait:'Kutishda'}[match[1]];
-      if (match[1] === 'yes') input.followUpDone = true;
-    } else {
-      const parts = /^(\d{2})\.(\d{2})\.(\d{4})\s+(\d\d:\d\d)$/.exec(String(msg.text || '').trim());
-      if (!parts || !(Date.parse(parts[3]+'-'+parts[2]+'-'+parts[1]+'T'+parts[4]+':00+05:00') > Date.now())) {
-        await respond('Kelajakdagi vaqtni KK.OO.YYYY SS:DD formatida avvalgi savolga javob qilib yuboring.'); return true;
-      }
-      input.followUpDate = parts[3]+'-'+parts[2]+'-'+parts[1];
-      input.followUpTime = parts[4];
-      input.followUpDone = false;
-    }
+    const action = cb ? match?.[1] : match[2] || 'date';
+    const id = cb ? match?.[2] : match[1];
     try {
-      const lead = await crm.updateLead(id,input,actor,true);
-      const summary = [lead.name,lead.status,lead.owner,lead.followUpDate && (lead.followUpDate+' '+lead.followUpTime+(lead.followUpDone?' ✓':''))].filter(Boolean).join(' · ');
-      if (cb) await respond(summary.slice(0,190));
-      else await sendText(chat.id,h(summary),crmButtons(id));
-    } catch(e) { await respond(e.publicMessage || 'Saqlashda xato. Qayta urinib ko‘ring.'); }
+      if (job || action==='work') {
+        const lead = (await crm.listLeads()).find(l=>allowed(l) && l.status==='Sotuv' &&
+          (job ? shortKey(l.id+'|'+(l.revision || ''))===job[1] : l.id===id));
+        if (!lead) { await respond('Lid o‘zgardi yoki ruxsat yo‘q. /sotuv orqali qayta oching.'); return true; }
+        if (job) {
+          const saved = await crm.assign(lead.id,job[2],lead.revision || '',actor);
+          await respond(saved.tasks[0].recipient+' ga yuborildi.');
+        } else {
+          await respond('Xodimni tanlang.');
+          await chooseWorker(chat.id,lead);
+        }
+        return true;
+      }
+      const prompts = {date:'Qayta aloqa sanasi va vaqtini yuboring (Toshkent). KK.OO.YYYY SS:DD',
+        note:'Qo‘shimcha izohni yozing.',addr:'Ish manzilini kiriting.',size:'O‘lchamlarni birliklari bilan yozing. Masalan, 3 × 2 m.'};
+      if (cb && prompts[action]) {
+        await telegramApi('answerCallbackQuery',{callback_query_id:cb.id});
+        await sendText(chat.id,'CRM #'+id+' '+action+'\n'+prompts[action],{force_reply:true});
+        return true;
+      }
+      const input = {updateKey:String(update.update_id ?? '')};
+      if (cb) {
+        input.status = {yes:'Bog‘lanildi',no:'Gaplashilmadi',wait:'Kutishda',ok:'Tasdiqlandi',sale:'Sotuv'}[action];
+        if (action==='yes') input.followUpDone = true;
+      } else if (action!=='date') {
+        const text = String(msg.text || '').trim();
+        if (!text) {await respond('Matn yuboring.');return true;}
+        input[{note:'appendNote',addr:'address',size:'dimensions'}[action]]=text;
+      } else {
+        const parts = /^(\d{2})\.(\d{2})\.(\d{4})\s+(\d\d:\d\d)$/.exec(String(msg.text || '').trim());
+        if (!parts || !(Date.parse(parts[3]+'-'+parts[2]+'-'+parts[1]+'T'+parts[4]+':00+05:00') > Date.now())) {
+          await respond('Kelajakdagi vaqtni KK.OO.YYYY SS:DD formatida avvalgi savolga javob qilib yuboring.'); return true;
+        }
+        input.followUpDate=parts[3]+'-'+parts[2]+'-'+parts[1];
+        input.followUpTime=parts[4];
+        input.followUpDone=false;
+      }
+      const lead=await crm.updateLead(id,input,actor,true);
+      if (cb) await respond((lead.name+' · '+lead.status).slice(0,190));
+      else await show(lead);
+      if (action==='sale') await chooseWorker(chat.id,lead);
+    } catch(e) { await respond(e.publicMessage || 'Amal bajarilmadi. /crm orqali tekshiring.'); }
     return true;
   }
   async function crmEmployees() {
     const ctx = await context();
     return ctx.users.filter(u => u.role !== 'client' && (u.role === 'super_admin' || accountPermissions(u).includes('crm')))
-      .map(u => ({ id: u.id, name: u.username, telegramConnected: ctx.live.some(b => b.accountId === u.id) }));
+      .map(u => ({ id: u.id, name: u.username, telegramConnected: ctx.live.some(b => b.accountId === u.id && privateLink(b)) }));
   }
   async function sendCRMReminder(ownerId, text, id) {
     const ctx = await context();
     const user = ctx.users.find(u => u.id === ownerId && u.role !== 'client' && (u.role === 'super_admin' || accountPermissions(u).includes('crm')));
-    const link = user && ctx.live.find(b => b.accountId === user.id);
+    const link = user && ctx.live.find(b => b.accountId === user.id && privateLink(b));
     if (!link) throw Error('Masul xodim Telegramga ulanmagan');
     await sendText(link.chatId, h(text), crmButtons(id));
   }
@@ -1082,7 +1144,7 @@ function createTelegramStaff({ app, crm, authRequired, superAdminRequired, teleg
     const recipients = ctx.users.filter(u => u.role !== "client" && (u.role === "super_admin" || accountPermissions(u).includes("crm")));
     const chatIds = new Set();
     for (const user of recipients) {
-      const link = ctx.live.find(b => b.accountId === user.id);
+      const link = ctx.live.find(b => b.accountId === user.id && privateLink(b));
       if (link?.chatId) chatIds.add(String(link.chatId));
     }
     const lines = [
@@ -1111,14 +1173,14 @@ function createTelegramStaff({ app, crm, authRequired, superAdminRequired, teleg
     const targets = ctx.users.filter(u => roles.includes(u.role));
     let sent = 0, failed = 0;
     for (const user of targets) {
-      const link = ctx.live.find(b => b.accountId === user.id);
+      const link = ctx.live.find(b => b.accountId === user.id && privateLink(b));
       if (!link?.chatId) continue;
       try { await sendGuide(link.chatId, await personForTelegramUser(link.userId, ctx)); sent++; }
       catch (err) { failed++; console.error("Role guide failed:", err.message); }
     }
     return { sent, failed, totalTargets: targets.length };
   }
-  return { crmEmployees, sendCRMReminder, sendCRMLeadNotification, sendGuideToRole, deliver, notifyChanges, finance, storageChat, ensureWebhook, sendDeadlineReminders, ensureDeadlineReminders,
+  return { crmRecipients, deliverCRMTask, crmEmployees, sendCRMReminder, sendCRMLeadNotification, sendGuideToRole, deliver, notifyChanges, finance, storageChat, ensureWebhook, sendDeadlineReminders, ensureDeadlineReminders,
     sendWeeklyReport, ensureWeeklyReport, deadlineProjects, escape: h, money };
 }
 

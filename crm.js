@@ -1,7 +1,7 @@
 const crypto = require('crypto');
-module.exports = function registerCRM(app, { authRequired, canAccess, getDb, memoryAllowed, encryptionSecret, getEmployees = async () => [], sendReminder, notifyLead }) {
+module.exports = function registerCRM(app, { authRequired, canAccess, getDb, memoryAllowed, encryptionSecret, getEmployees = async () => [], sendReminder, notifyLead, getRecipients = async () => [], deliverTask }) {
   const memory = new Map();
-  const statuses = ['Yangi', 'Gaplashilmadi', 'Kutishda', 'Bog‘lanildi', 'Taklif yuborildi', 'Sotuv', 'Rad etildi'];
+  const statuses = ['Yangi', 'Gaplashilmadi', 'Kutishda', 'Bog‘lanildi', 'Taklif yuborildi', 'Tasdiqlandi', 'Sotuv', 'Rad etildi'];
   const context = new (require('async_hooks').AsyncLocalStorage)();
   const env = () => context.getStore() || process.env;
   const required = ['META_APP_ID','META_APP_SECRET','META_PAGE_ID','META_PAGE_TOKEN','META_VERIFY_TOKEN','META_GRAPH_VERSION'];
@@ -255,7 +255,7 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       if (!current) fail('Lid topilmadi',404);
       if (input.revision !== undefined && input.revision !== (current.revision || '')) fail('Lid o‘zgardi. Kartani yopib, yangilang.',409);
       if (bot && current.ownerId && current.ownerId !== actor.id && actor.role !== 'super_admin') fail('Boshqa xodimga biriktirilgan.',403);
-      if (bot && ['Sotuv','Rad etildi'].includes(current.status)) fail('Lid yopilgan. Avval CRMda qayta oching.');
+      if (bot && (current.status==='Rad etildi' || (current.status==='Sotuv' && (input.status || input.followUpDate)))) fail('Lid yopilgan. Avval CRMda qayta oching.');
       const status = input.status ?? current.status;
       if (!statuses.includes(status)) fail('Holat noto‘g‘ri');
       const ownerId = bot ? current.ownerId || actor.id : String(input.ownerId ?? current.ownerId ?? '');
@@ -266,21 +266,53 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       if (date && (!/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) fail('Sana yoki vaqt noto‘g‘ri.');
       if (date && !ownerId) fail('Eslatma uchun mas’ul xodimni tanlang.');
       const changed = date !== (current.followUpDate || '') || time !== (current.followUpTime || '09:00') || ownerId !== (current.ownerId || '');
-      const done = !!date && (input.followUpDone === undefined ? !changed && !!current.followUpDone : input.followUpDone === true || input.followUpDone === 'on');
+      const done = !!date && (['Sotuv','Rad etildi'].includes(status) || (input.followUpDone === undefined ? !changed && !!current.followUpDone : input.followUpDone === true || input.followUpDone === 'on'));
       const updatedAt = new Date().toISOString();
       const owner = employee?.name || String(input.owner ?? (ownerId === current.ownerId ? current.owner : '') ?? '').slice(0,120);
       const contact = status === 'Yangi' ? 'Aloqa qilinmagan' : status === 'Gaplashilmadi' ? status :
-        ['Bog‘lanildi','Taklif yuborildi','Sotuv'].includes(status) ? 'Gaplashildi' : current.contact || (current.status === 'Yangi' ? 'Aloqa qilinmagan' : '');
-      const event = {contact,at:updatedAt, by: actor.username || actor.id || 'CRM', via:bot?'Telegram':'CRM',status,owner,date,time,done};
-      return {...current,id,status,contact,ownerId,owner,notes:String(input.notes ?? current.notes ?? '').slice(0,2000),
+        ['Bog‘lanildi','Taklif yuborildi','Tasdiqlandi','Sotuv'].includes(status) ? 'Gaplashildi' : current.contact || (current.status === 'Yangi' ? 'Aloqa qilinmagan' : '');
+      const note = bot ? String(input.appendNote || '').trim() : '';
+      const notes = note ? [current.notes,note].filter(Boolean).join('\n') : String(input.notes ?? current.notes ?? '');
+      const address = String(input.address ?? current.address ?? '').trim();
+      const dimensions = String(input.dimensions ?? current.dimensions ?? '').trim();
+      if (notes.length>2000 || address.length>400 || dimensions.length>500) fail('Izoh 2000, manzil 400, o‘lcham 500 belgidan oshmasin.');
+      if (bot && input.updateKey && current.history?.some(e=>e.updateKey===input.updateKey)) return current;
+      const event = {note,updateKey:bot ? input.updateKey || '' : '',contact,at:updatedAt, by: actor.username || actor.id || 'CRM', via:bot?'Telegram':'CRM',status,owner,date,time,done};
+      return {...current,id,status,contact,ownerId,owner,notes,address,dimensions,
         followUpDate:date,followUpTime:time,followUpDone:done, updatedAt, revision:crypto.randomUUID(),
         followUpVersion: changed || (current.followUpDone && !done) ? crypto.randomUUID() : current.followUpVersion || '',
         history:[event,...(current.history || [])].slice(0,100)};
     });
   }
-  app.patch('/api/crm/leads/:id', authRequired, guard, wrap(async (req,res) => {
-    await updateLead(req.params.id,req.body,req.user);
+  async function assign(id,key,revision,actor,via='Telegram') {
+    if (!/^[\w-]{1,100}$/.test(id)) fail('Lid noto‘g‘ri');
+    const person = (await getRecipients()).find(p=>p.key===key);
+    if (!person) fail('Xodim botga ulanmagan yoki ro‘yxatdan chiqarilgan.');
+    const task = {id:crypto.randomUUID(),at:new Date().toISOString(),by:actor.username || actor.id,via,
+      recipient:person.name,role:person.role,key,state:'Yuborilmoqda'};
+    const lead = await modify(id,old=>{
+      if (!old || old.status!=='Sotuv') fail('Avval sotuvni saqlang.');
+      if (old.ownerId && old.ownerId!==actor.id && actor.role!=='super_admin') fail('Boshqa xodimga biriktirilgan.',403);
+      if (revision!==(old.revision || '')) fail('Lid o‘zgardi. Kartani qayta oching.',409);
+      return {...old,revision:crypto.randomUUID(),updatedAt:task.at,tasks:[task,...(old.tasks || [])].slice(0,100)};
+    });
+    let delivered = false;
+    try { await deliverTask(person,lead); delivered=true; } catch {}
+    const result = await modify(id,old=>({...old,revision:crypto.randomUUID(),
+      tasks:old.tasks.map(t=>t.id===task.id ? {...t,state:delivered?'Yuborildi':'Yuborilmadi'} : t)}));
+    if (!delivered) fail('Telegram yetkazishni tasdiqlamadi. Kartani yangilab tekshiring.',502);
+    return result;
+  }
+  app.get('/api/crm/recipients',authRequired,guard,wrap(async (_req,res)=>{
+    res.json((await getRecipients()).map(({key,name,role})=>({key,name,role})));
+  }));
+  app.post('/api/crm/leads/:id/assign',authRequired,guard,wrap(async (req,res)=>{
+    await assign(req.params.id,req.body.key,req.body.revision,req.user,'CRM');
     res.json({ok:true});
+  }));
+  app.patch('/api/crm/leads/:id', authRequired, guard, wrap(async (req,res) => {
+    const saved = await updateLead(req.params.id,req.body,req.user);
+    res.json({ok:true,revision:saved.revision});
   }));
   const adFields = 'id,created_time,field_data,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,platform,is_organic';
   async function storeAd(lead, notify) {
@@ -364,5 +396,5 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     }
     res.json({ ok: true });
   }));
-  return { sendReminders, updateLead, listLeads };
+  return { sendReminders, updateLead, listLeads, assign };
 };

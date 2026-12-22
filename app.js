@@ -28,7 +28,7 @@ const TOKEN_KEY = "pp_token_v1";
     };
 
     const ALL_PERMS = ["crm", "dashboard", "projects", "designs", "workers", "founders", "expenses", "payments", "reports", "measurements", "settings"];
-    const PAGE_TITLES = { crm: "CRM va Ads menejer",
+    const PAGE_TITLES = { crm: "CRM",
       dashboard: "Dashboard",
       projects: "Loyihalar",
       designs: "Dizaynlar",
@@ -1963,6 +1963,7 @@ const TOKEN_KEY = "pp_token_v1";
       }
     }
     function logout() {
+      crmEl('crmChannelFilter').value = '';
       ++crmRequest;
       crmData = {leads:[],statuses:[]};
       crmEl('crmDetail').close();
@@ -2607,7 +2608,7 @@ async function loadCRM() {
     crmEl('crmConnection').textContent = crmData.configured ? `Meta sozlangan · Sahifa: ${crmData.pageId}. Ulanishni tekshiring.` : 'Meta ulanmagan: serverda Meta kalitlari va sahifa ID sozlanishi kerak.';
     crmOptions('crmFilter',result.statuses.map(s=>[s,crmStage(s)]));
     renderCRM();
-  } catch(e) { if (request !== crmRequest) return; crmEl('crmConnection').textContent = e.message; }
+  } catch(e) { if (request !== crmRequest) return; crmEl('crmMessage').textContent = e.message; }
 }
 function updateAdFilters() {
   const channel = crmEl('crmChannelFilter').value;
@@ -2627,7 +2628,12 @@ function updateAdFilters() {
   return pool;
 }
 for (const id of ['crmChannelFilter','crmCampaign','crmAdSet','crmAd']) {
-  crmEl(id).onchange = () => { crmQueue=0; renderCRM(); };
+  crmEl(id).onchange = () => {
+    const keys = ['crmChannelFilter','crmCampaign','crmAdSet','crmAd','crmSource'];
+    for (const next of keys.slice(keys.indexOf(id)+1)) crmEl(next).value='';
+    crmQueue=0;
+    renderCRM();
+  };
 }
 function renderCRM() {
   const q = crmEl('crmSearch').value.toLowerCase(), status = crmEl('crmFilter').value, date = crmEl('crmCalendar').value;
@@ -2635,7 +2641,7 @@ function renderCRM() {
   const pool = updateAdFilters();
   const filtered = pool.filter(l => (!owner || (l.ownerId || '-') === owner) && (!source || l.source === source) &&
     (!status || l.status === status) && (!date || l.followUpDate === date) &&
-    [l.name,l.phone,l.adId,l.adName,l.adSetName,l.adSetId,l.campaignId,l.owner,l.source,l.campaignName,l.service,l.notes,l.email,l.messages?.[0]?.text].join(' ').toLowerCase().includes(q.trim()));
+    [l.name,l.phone,l.adId,l.adName,l.adSetName,l.adSetId,l.campaignId,l.owner,l.source,l.campaignName,l.service,l.address,l.dimensions,...(l.tasks || []).map(t=>t.recipient),l.notes,l.email,l.messages?.[0]?.text].join(' ').toLowerCase().includes(q.trim()));
   const queues = [['Barchasi',()=>true],['Aloqa qilinmagan',l=>l.status==='Yangi'||l.contact==='Aloqa qilinmagan'],['Gaplashilmadi',l=>l.status==='Gaplashilmadi'],
     ['Kutishda',l=>l.status==='Kutishda'],['Aloqa vaqti keldi',crmDueNow],['Mening vazifalarim',l=>l.ownerId===state.currentUser?.id && crmDueNow(l)]];
   crmEl('crmQueues').innerHTML = queues.map(([label,test],i)=>`<button type="button" data-queue="${i}" aria-pressed="${crmQueue===i}"><strong>${filtered.filter(test).length}</strong>${label}</button>`).join('');
@@ -2651,8 +2657,9 @@ function renderCRM() {
   }
   crmEl('crmLeads').innerHTML = crmData.statuses.filter(s => (!status || s === status) && (!crmQueue || rows.some(l=>l.status===s))).map((s,i) => {
     const leads = rows.filter(l => l.status === s);
-    return `<section class="crm-column" style="--stage-color:${['#3498db','#df6554','#db9529','#8b5cf6','#e9a23b','#22a06b','#8993a4'][crmData.statuses.indexOf(s)]}"><h3>${crmEscape(crmStage(s))} <span>${leads.length}</span></h3><div class="crm-column-cards">${leads.map(l => `<button type="button" class="crm-deal" data-lead="${crmEscape(l.id)}"><strong>${crmEscape(l.name)}</strong><span>${crmEscape(l.phone || 'Telefon yo‘q')}</span><small>${crmEscape(l.source)} · ${crmStamp(l.lastInbound || l.createdAt)}</small>
+    return `<section class="crm-column" style="--stage-color:${['#3498db','#df6554','#db9529','#8b5cf6','#e9a23b','#008c9e','#22a06b','#8993a4'][crmData.statuses.indexOf(s)]}"><h3>${crmEscape(crmStage(s))} <span>${leads.length}</span></h3><div class="crm-column-cards">${leads.map(l => `<button type="button" class="crm-deal" data-lead="${crmEscape(l.id)}"><strong>${crmEscape(l.name)}</strong><span>${crmEscape(l.phone || 'Telefon yo‘q')}</span><small>${crmEscape(l.source)} · ${crmStamp(l.lastInbound || l.createdAt)}</small>
       ${l.channel==='paid' ? '<strong>'+crmEscape(l.campaignName || l.campaignId || 'Target')+'</strong><small>'+crmEscape([l.adSetName || l.adSetId,l.adName || l.adId].filter(Boolean).join(' / '))+'</small>' : ''}
+      ${l.tasks?.length ? '<small>'+crmEscape(l.tasks[0].recipient)+' · '+crmEscape(l.tasks[0].state)+'</small>' : ''}
       <span>${crmEscape((l.messages?.[0]?.text || l.service || l.workTitle || l.notes || '').slice(0,100))}</span> ${l.contact && l.status==='Kutishda'?'<small>'+crmEscape(l.contact)+'</small>':''}<span class="crm-owner">${crmEscape(l.owner || 'Mas’ul belgilanmagan')}</span>${l.followUpDate ? `<span class="crm-task ${crmDueNow(l) ? 'overdue' : ''}">${l.followUpDone ? '✓ Bajarilgan' : '◷ Qayta bog‘lanish'} · ${crmEscape(l.followUpDate)} ${crmEscape(l.followUpTime || '09:00')}</span>` : ''}</button>`).join('') || '<p class="crm-empty">Bu bosqichda lid yo‘q</p>'}</div></section>`;
   }).join('');
 }
@@ -2671,7 +2678,7 @@ crmEl('crmLeads').addEventListener('click', event => {
     <h2>${crmEscape(l.name)}</h2><p>${crmEscape(l.phone)} · ${crmEscape(l.source)}</p>
     <input type="hidden" name="revision" value="${crmEscape(l.revision)}">
     <small>${crmStamp(l.createdAt)} · ${crmEscape([l.email,l.campaignName || l.utmCampaign,l.adName,l.service,l.workTitle].filter(Boolean).join(' · '))}</small>
-    ${l.channel!=='other' ? '<div>'+[['Kampaniya',l.campaignName,l.campaignId],['Reklama guruhi',l.adSetName,l.adSetId],['Reklama',l.adName,l.adId],['Anketa','',l.formId]].map(([title,name,id])=>'<p>'+title+': '+crmEscape([name,id].filter(Boolean).join(' · ') || '—')+'</p>').join('')+'</div>' : ''}
+    ${['paid','organic','unknown'].includes(l.channel) ? '<div>'+[['Kampaniya',l.campaignName,l.campaignId],['Reklama guruhi',l.adSetName,l.adSetId],['Reklama',l.adName,l.adId],['Anketa','',l.formId]].map(([title,name,id])=>'<p>'+title+': '+crmEscape([name,id].filter(Boolean).join(' · ') || '—')+'</p>').join('')+'</div>' : ''}
     ${l.answers ? '<details><summary>Anketa javoblari</summary><p style="white-space:pre-line">'+crmEscape(l.answers)+'</p></details>' : ''}
     ${l.messages ? '<details open><summary>Instagram xabarlari</summary>'+l.messages.map(m=>`<p>${crmStamp(m.at)} · ${crmEscape(m.source)}<br>${crmEscape(m.text)}</p>`).join('')+'</details>' : ''}
     <label>Bosqich<select name="status">${crmData.statuses.map(s => `<option ${s === l.status ? 'selected' : ''} value="${crmEscape(s)}">${crmEscape(crmStage(s))}</option>`).join('')}</select></label>
@@ -2680,10 +2687,30 @@ crmEl('crmLeads').addEventListener('click', event => {
     <label>Vaqt (Toshkent)<input type="time" name="followUpTime" value="${crmEscape(l.followUpTime || '09:00')}"></label>
     <label><input type="checkbox" name="followUpDone" ${l.followUpDone ? 'checked' : ''}> Bog‘lanish bajarildi</label>
     <p class="section-help">Belgilangan vaqt kelganda server tekshiruvida mas’ul xodimning Telegramiga eslatma yuboriladi. Xodim botga ulangan bo‘lishi kerak.</p>
+    <label>Ish manzili<input name="address" maxlength="400" value="${crmEscape(l.address)}"></label>
+    <label>O‘lchamlar<textarea name="dimensions" maxlength="500" placeholder="Masalan, old peshlavha 3 × 2 m">${crmEscape(l.dimensions)}</textarea></label>
     <label>Aloqa va kelishuv izohi<textarea name="notes" maxlength="2000">${crmEscape(l.notes)}</textarea></label>
+    <div id="crmJob" hidden>
+      <label>Topshiriqni kimga yuboramiz?<select name="recipient"><option value="">Faqat saqlash</option></select></label>
+      <p class="section-help" id="crmJobHelp"></p>
+    </div>
+    ${l.tasks?.length ? '<section><strong>Topshiriqlar</strong>'+l.tasks.map(t=>`<p>${crmStamp(t.at)} · ${crmEscape(t.by)} → ${crmEscape(t.recipient)} (${crmEscape(t.role)}) · ${crmEscape(t.state)}</p>`).join('')+'</section>' : ''}
     <details><summary>O‘zgarishlar tarixi</summary>${(l.history || []).map(e=>`<p>${crmStamp(e.at)} · ${crmEscape(e.by)} (${crmEscape(e.via)})<br>${crmEscape(crmStage(e.status))} · ${crmEscape(e.owner)} ${crmEscape(e.date)} ${crmEscape(e.time)} ${e.done?'✓':''}</p>`).join('') || 'Hali o‘zgarish yo‘q'}</details>
     <p id="crmDetailMessage" role="status"></p><button type="submit">Saqlash</button></form>`;
   const fields = crmEl('crmDetailBody').querySelector('form').elements;
+  const job = crmEl('crmJob'), help = crmEl('crmJobHelp');
+  fields.status.onchange = async () => {
+    job.hidden = fields.status.value!=='Sotuv';
+    fields.recipient.value='';
+    if (job.hidden || fields.recipient.options.length>1) return;
+    help.textContent='Xodimlar yuklanmoqda…';
+    try {
+      const people=await apiRequest('/api/crm/recipients');
+      fields.recipient.replaceChildren(new Option('Faqat saqlash',''),...people.map(p=>new Option(p.role+' · '+p.name,p.key)));
+      help.textContent=people.length ? 'Tanlangan xodimning shaxsiy botiga ism, ish, manzil, o‘lchamlar va izoh yuboriladi.' : 'Botga ulangan dizayner yoki ishchi yo‘q.';
+    } catch(e) {help.textContent=e.message;}
+  };
+  fields.status.onchange();
   fields.followUpDate.onchange = fields.followUpTime.onchange = () => { fields.followUpDone.checked = false; };
   crmEl('crmDetail').showModal();
 });
@@ -2691,7 +2718,19 @@ crmEl('crmDetailClose').addEventListener('click', () => crmEl('crmDetail').close
 crmEl('crmDetailBody').addEventListener('submit', async event => {
   event.preventDefault(); const form = event.target, button = form.querySelector('button'); button.disabled = true;
   const data = Object.fromEntries(new FormData(form)); data.followUpDone = form.elements.followUpDone.checked;
-  try { await apiRequest('/api/crm/leads/' + encodeURIComponent(form.dataset.id), {method:'PATCH',body:JSON.stringify(data)}); crmEl('crmDetail').close(); await loadCRM(); }
+  try {
+    const url='/api/crm/leads/'+encodeURIComponent(form.dataset.id);
+    const send=data.status==='Sotuv' && data.recipient;
+    if (send && !confirm(form.elements.recipient.selectedOptions[0].text+' ga topshiriq yuborilsinmi?')) return;
+    const saved=await apiRequest(url,{method:'PATCH',body:JSON.stringify(data)});
+    if (send) {
+      try {
+        await apiRequest(url+'/assign',{method:'POST',body:JSON.stringify({key:data.recipient,revision:saved.revision})});
+        crmEl('crmMessage').textContent='Sotuv saqlandi va topshiriq yuborildi.';
+      } catch(e) { crmEl('crmMessage').textContent='Sotuv saqlandi. '+e.message; }
+    }
+    crmEl('crmDetail').close(); await loadCRM();
+  }
   catch(e) { crmEl('crmDetailMessage').textContent = e.message; } finally { button.disabled = false; }
 });
 crmEl('crmSearch').addEventListener('input', renderCRM);

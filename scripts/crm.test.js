@@ -142,9 +142,12 @@ test('Instagram webhook, Telegram actions and CRM share the same lead', async t 
   const user = {id:'a',username:'Ali',phone:'998901234567',role:'manager',permissions:['crm']};
   const authRequired = (req,res,next)=>{ req.user=user; next(); };
   const crm = require('../crm')(app,{authRequired,canAccess:()=>true,getDb:()=>null,memoryAllowed:true,
+    getRecipients:()=>staff.crmRecipients(),deliverTask:(...args)=>staff.deliverCRMTask(...args),
     getEmployees:()=>staff.crmEmployees(),notifyLead:l=>staff.sendCRMLeadNotification(l)});
+  const designer={id:'d',role:'designer',phone:'998901234560',username:'Nodira'};
+  const worker={id:'w',role:'worker',phone:'998901234561',username:'Karim'};
   const staff = require('../telegram-staff').createTelegramStaff({app,crm,authRequired,superAdminRequired:authRequired,
-    getFirestore:()=>null,memoryStore:{users:[user]},normalizeFinance:()=>({workers:[],founders:[]}),
+    getFirestore:()=>null,memoryStore:{users:[user,designer,worker],telegramConfig:{groupChatId:'-10011'}},normalizeFinance:()=>({workers:[],founders:[]}),
     telegramApi:async(method,data)=>{sent.push({method,...data});return {};}});
   const server=app.listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
@@ -187,6 +190,88 @@ test('Instagram webhook, Telegram actions and CRM share the same lead', async t 
   assert.equal(updated.status,'Bog‘lanildi');
   assert.equal(updated.followUpDone,true);
   assert.equal(updated.history[0].via,'Telegram');
+  await t.test('private CRM notes, approval, sale, search and chosen recipients only',async ()=>{
+    for (const [id,person] of [[11,designer],[12,worker]]) {
+      await tg({message:{chat:{id,type:'private'},from:{id},contact:{user_id:id,phone_number:person.phone}}});
+    }
+    async function enter(button,text,update_id) {
+      await click(button);
+      const message={chat,from,text,reply_to_message:{from:{is_bot:true},text:sent.at(-1).text}};
+      await tg({message,update_id});
+      await tg({message,update_id});
+    }
+    await enter(buttons[2][0],'Qizil fon',51);
+    await enter(buttons[2][0],'Oq harflar',52);
+    await enter(buttons[2][1],'Chilonzor',53);
+    await enter(buttons[2][2],'3 × 2 m',54);
+    await click(buttons[3][0]);
+    const [approved]=await list();
+    assert.equal(approved.notes,'Qizil fon\nOq harflar');
+    assert.equal(approved.dimensions,'3 × 2 m');
+    assert.equal(approved.address,'Chilonzor');
+    assert.equal(approved.status,'Tasdiqlandi');
+    await tg({message:{chat,from,text:'/tasdiq Chilonzor'}});
+    assert.match(sent.at(-1).text,/Tasdiqlandi/);
+    assert.equal((await api('crm/leads/'+approved.id+'/assign',{key:(await staff.crmRecipients())[0].key,revision:approved.revision})).status,400);
+    await click(buttons[3][1]);
+    const choice=sent.at(-1).reply_markup.inline_keyboard.flat();
+    assert.equal(choice.length,2);
+    const selected=choice.find(b=>b.text.includes('Nodira'));
+    const jobs=()=>sent.filter(m=>m.text?.includes('Yangi topshiriq'));
+    await click(selected,12);
+    assert.equal(jobs().length,0);
+    await click(selected);
+    await click(selected);
+    assert.deepEqual(jobs().map(m=>m.chat_id),['11']);
+    assert.match(jobs()[0].text,/3 × 2 m/);
+    const [sold]=await list();
+    assert.equal(sold.status,'Sotuv');
+    assert.equal(sold.tasks[0].state,'Yuborildi');
+    await tg({message:{chat,from,text:'/sotuv Nodira'}});
+    assert.match(sent.at(-1).text,/Nodira/);
+    const people=await (await api('crm/recipients',undefined,'GET')).json();
+    assert.ok(people.every(p=>!p.chatId));
+    const key=people.find(p=>p.name==='Karim').key;
+    assert.equal((await api('crm/leads/'+sold.id+'/assign',{key,revision:sold.revision})).status,200);
+    assert.deepEqual(jobs().map(m=>m.chat_id),['11','12']);
+    const latest=(await list())[0];
+    assert.equal((await api('crm/leads/'+sold.id+'/assign',{key,revision:sold.revision})).status,409);
+    t.mock.method(staff,'deliverCRMTask',async()=>{throw Error('offline');});
+    assert.equal((await api('crm/leads/'+sold.id+'/assign',{key,revision:latest.revision})).status,502);
+    const [failed]=await list();
+    assert.equal(failed.tasks[0].state,'Yuborilmadi');
+    assert.equal(failed.status,'Sotuv');
+    assert.equal(sent.some(m=>String(m.chat_id).startsWith('-')),false);
+  });
+});
+
+test('CRM reminders respect the Tashkent minute, rescheduling and closed sales',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2027-02-14T09:29:00Z')});
+  const app=express(), actor={id:'a',username:'Ali'}, sent=[];
+  app.use(express.json());
+  const crm=require('../crm')(app,{authRequired:(req,res,next)=>{req.user=actor;next();},
+    canAccess:()=>true,getDb:()=>null,memoryAllowed:true,getEmployees:async()=>[{id:'a',name:'Ali'}],
+    sendReminder:async(id,text)=>sent.push({id,text})});
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>server.close());
+  const {id}=await (await fetch('http://127.0.0.1:'+server.address().port+'/api/crm/leads',{
+    method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:'Mijoz',phone:'998901234567'})
+  })).json();
+  const schedule={followUpDate:'2027-02-14',followUpTime:'14:30'};
+  await crm.updateLead(id,schedule,actor,true);
+  assert.equal((await crm.sendReminders()).sent,0);
+  t.mock.timers.tick(60000);
+  assert.equal((await crm.sendReminders()).sent,1);
+  assert.match(sent[0].text,/14:30/);
+  assert.equal((await crm.sendReminders()).sent,0);
+  await crm.updateLead(id,{...schedule,followUpTime:'14:31'},actor,true);
+  t.mock.timers.tick(60000);
+  assert.equal((await crm.sendReminders()).sent,1);
+  await crm.updateLead(id,{...schedule,followUpTime:'14:32'},actor,true);
+  await crm.updateLead(id,{status:'Sotuv'},actor,true);
+  t.mock.timers.tick(60000);
+  assert.equal((await crm.sendReminders()).sent,0);
 });
 
 test('Meta form import follows cursors and preserves edited Instagram leads', async t => {

@@ -197,15 +197,13 @@
 
       <section id="crm" class="page">
         <div class="card panel">
-          <h2>CRM va Ads menejer</h2>
-          <p>Reklamadan kelgan lidlar, mijozlar bilan aloqa va sotuv holati.</p>
-          <p id="crmConnection" role="status">Ulanish holati yuklanmoqda…</p>
-          <button type="button" id="crmCheck">Meta ulanishini tekshirish</button>
-          <a href="https://adsmanager.facebook.com/" target="_blank" rel="noopener noreferrer">Meta Ads Manager ↗</a>
-          <button type="button" id="crmRefresh">Yangilash</button>
+          <div class="section-heading"><h2>CRM</h2><button type="button" id="crmRefresh" class="ghost">Yangilash</button></div>
           <p id="crmMessage" role="status"></p>
           <details id="crmChannel" class="hidden">
-            <summary>Kanallar — Meta Lead Ads kanalini sozlash</summary>
+            <summary>Meta Ads sozlamalari va import</summary>
+            <p id="crmConnection" role="status"></p>
+            <button type="button" id="crmCheck">Meta ulanishini tekshirish</button>
+            <a href="https://adsmanager.facebook.com/" target="_blank" rel="noopener noreferrer">Meta Ads Manager ↗</a>
             <p>Facebook va Instagram reklamasidagi Instant Form lidlari Facebook sahifasi orqali keladi. Events Manager piksel sozlamasi bu ulanishni almashtirmaydi.</p>
             <p id="crmChannelStatus" role="status"></p>
             <form id="crmChannelForm" class="crm-grid" autocomplete="off">
@@ -240,14 +238,14 @@
           </details>
         </div>
         <div class="card panel">
-          <h3 id="crmInbox">Ads Manager · lidlar va qayta aloqa</h3>
-          <div class="crm-controls">
-            <label>Lidlar<select id="crmChannelFilter"><option value="paid">Target reklamasi</option><option value="unknown">Meta · manba aniqlanmagan</option><option value="organic">Meta · organik</option><option value="other">Sayt, Direct va boshqa</option><option value="">Barcha manbalar</option></select></label>
+          <h3 id="crmInbox">Lidlar</h3>
+          <div id="crmQueues" class="crm-queues"></div>
+          <details id="crmFilters"><summary>Manba va reklama filtrlari</summary><div class="crm-controls">
+            <label>Lidlar<select id="crmChannelFilter"><option value="paid">Target reklamasi</option><option value="unknown">Meta · manba aniqlanmagan</option><option value="organic">Meta · organik</option><option value="other">Sayt, Direct va boshqa</option><option value="" selected>Barcha manbalar</option></select></label>
             <label>Kampaniya<select id="crmCampaign"></select></label>
             <label>Reklama guruhi<select id="crmAdSet"></select></label>
             <label>Reklama<select id="crmAd"></select></label>
-          </div>
-          <div id="crmQueues" class="crm-queues"></div>
+          </div></details>
           <details><summary>+ Lid qo‘shish</summary>
           <form id="crmForm" class="crm-controls">
             <label>Ism<input name="name" required maxlength="120"></label>
@@ -259,13 +257,12 @@
             <label>Mas’ul<select id="crmOwner"></select></label>
             <label>Manba<select id="crmSource"></select></label>
             <label>Holat<select id="crmFilter"><option value="">Barchasi</option></select></label>
-          </div>
-          <div class="crm-controls"><label>Qayta bog‘lanish kalendari<input type="date" id="crmCalendar"></label><button type="button" id="crmCalendarClear">Barcha sanalar</button></div>
+            <label>Qayta aloqa<input type="date" id="crmCalendar"></label><button type="button" id="crmCalendarClear">Barcha sanalar</button></div>
           <p id="crmDue" class="crm-notice" role="status"></p>
           <p id="crmCount"></p><div id="crmLeads" class="crm-board"></div>
           <dialog id="crmDetail" class="crm-dialog"><button type="button" id="crmDetailClose" class="ghost">Yopish ✕</button><div id="crmDetailBody"></div></dialog>
         </div>
-        <div class="card panel">
+        <details class="card panel"><summary>Reklama statistikasi va sayt boshqaruvi</summary>
           <div class="section-heading">
             <div>
               <h3>Meta Ads Manager kampaniyalari</h3>
@@ -274,7 +271,6 @@
             <button type="button" id="crmLoadAds" class="ghost small-btn">Ads statistikasini yuklash</button>
           </div>
           <div id="crmAdsBody" class="section-help">Statistikani ko‘rish uchun tugmani bosing.</div>
-        </div>
         <div class="card panel">
           <h3>Qilingan ishlar (Sayt portfoliosi)</h3>
           <p class="section-help">Bu yerga qo‘shilgan ishlar asosiy saytda ko‘rinadi — mijozlar ichiga kirib rasmlarni ko‘rib, o‘sha yerning o‘zida zayavka qoldira oladi.</p>
@@ -305,7 +301,7 @@
           </form>
           <p id="crmRedirectMsg" role="status"></p>
           <div id="crmRedirectList" class="crm-redirect-list"></div>
-        </div>
+        </div></details>
       </section>
       <section id="dashboard" class="page active">
         <div class="report-toolbar card">
