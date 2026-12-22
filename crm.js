@@ -100,7 +100,7 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     if (missing.length) fail('Meta kanali sozlanmagan. Yetishmayapti: ' + missing.join(', '));
     if (!/^v\d+\.\d+$/.test(env().META_GRAPH_VERSION || '')) fail('Meta Graph API versiyasi noto‘g‘ri.');
     const url = new URL(`https://graph.facebook.com/${env().META_GRAPH_VERSION}/${encodeURIComponent(id)}${subscribe ? '/subscribed_apps' : edge}`);
-    url.searchParams.set('fields', fields);
+    if (!subscribe) url.searchParams.set('fields', fields);
     if (id==='me') url.searchParams.set('appsecret_proof',crypto.createHmac('sha256',env().META_APP_SECRET).update(env().META_PAGE_TOKEN).digest('hex'));
     if (edge) url.searchParams.set('limit','50');
     if (after) url.searchParams.set('after',after);
@@ -115,7 +115,7 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
   }
   app.post('/api/crm/channel/subscribe', authRequired, guard, admin, wrap(async (_req,res) => {
     const result = await graph(env().META_PAGE_ID, 'id', true);
-    if (!result.success) fail('Meta obunani tasdiqlamadi.',502);
+    if (!result.success && !(await pageSubscription()).subscribed) fail('Meta obunani tasdiqlamadi.',502);
     res.json({ ok: true });
   }));
   async function listLeads() {
@@ -138,10 +138,13 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     }
     res.json({ leads, statuses, employees, today: today(), time: timeNow(), configured: required.every(k => !!env()[k]), pageId: env().META_PAGE_ID || '', accountId: env().META_AD_ACCOUNT_ID || '' });
   }));
-  app.post('/api/crm/check', authRequired, guard, wrap(async (_req, res) => {
+  async function pageSubscription() {
     const page = await graph(env().META_PAGE_ID, 'id,name,subscribed_apps{id,subscribed_fields}');
     const subscribed = (page.subscribed_apps?.data || []).some(a => a.id === env().META_APP_ID && a.subscribed_fields?.includes('leadgen'));
-    res.json({ name: page.name, subscribed });
+    return { name: page.name, subscribed };
+  }
+  app.post('/api/crm/check', authRequired, guard, wrap(async (_req, res) => {
+    res.json(await pageSubscription());
   }));
   app.post('/api/crm/leads', authRequired, guard, wrap(async (req, res) => {
     const name = String(req.body.name || '').trim().slice(0,120), phone = String(req.body.phone || '').trim().slice(0,40);

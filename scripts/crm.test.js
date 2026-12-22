@@ -307,6 +307,43 @@ test('CRM reminders respect the Tashkent minute, rescheduling and closed sales',
   assert.equal((await crm.sendReminders()).sent,0);
 });
 
+test('four simultaneous Meta ads keep separate attribution and notify only once per lead', async t => {
+  const config={META_APP_ID:'1',META_PAGE_ID:'2',META_APP_SECRET:'test',META_PAGE_TOKEN:'test',META_VERIFY_TOKEN:'test',META_GRAPH_VERSION:'v27.0'};
+  for (const [key,value] of Object.entries(config)) {
+    const old=process.env[key];
+    t.after(()=>{if(old===undefined) delete process.env[key]; else process.env[key]=old;});
+    process.env[key]=value;
+  }
+  const app=express(), sent=[], request=fetch;
+  app.use(express.json({verify:(req,res,b)=>{req.rawBody=b;}}));
+  const crm=require('../crm')(app,{authRequired:(req,res,next)=>next(),canAccess:()=>true,getDb:()=>null,
+    memoryAllowed:true,notifyLead:async l=>sent.push(l.id)});
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>server.close());
+  t.mock.method(global,'fetch',async url=>{
+    assert.equal(url.hostname,'graph.facebook.com');
+    const i=url.pathname.split('/').pop();
+    return Response.json({platform:Number(i)%2?'ig':'fb',campaign_id:'8'+i,field_data:[{name:'full_name',values:['Test '+i]}]});
+  });
+  const send=i=>{
+    const value={leadgen_id:String(i),form_id:'5'+i,ad_id:'7'+i};
+    const body=JSON.stringify({object:'page',entry:[{id:'2',changes:[{field:'leadgen',value}]}]});
+    const signature=require('crypto').createHmac('sha256','test').update(body).digest('hex');
+    return request('http://127.0.0.1:'+server.address().port+'/api/crm/meta/webhook',
+      {method:'POST',body,headers:{'content-type':'application/json','x-hub-signature-256':'sha256='+signature}});
+  };
+  const ids=[1,2,3,4];
+  for (const r of await Promise.all([...ids,...ids].map(send))) assert.equal(r.status,200);
+  assert.deepEqual(sent.sort(),ids.map(i=>'meta-'+i));
+  const leads=await crm.listLeads();
+  assert.equal(leads.length,4);
+  for (const i of ids) {
+    const lead=leads.find(l=>l.id==='meta-'+i);
+    assert.deepEqual([lead.adId,lead.formId,lead.campaignId,lead.source],['7'+i,'5'+i,'8'+i,i%2?'Instagram Ads':'Facebook Ads']);
+  }
+});
+
 test('Meta form import follows cursors and preserves edited Instagram leads', async t => {
   const env={META_AD_ACCOUNT_ID:'act_99',META_ADS_TOKEN:'stats-test',META_APP_ID:'1',META_PAGE_ID:'2',META_APP_SECRET:'test',META_PAGE_TOKEN:'test',META_VERIFY_TOKEN:'test',META_GRAPH_VERSION:'v27.0'};
   for(const [key,value] of Object.entries(env)){
