@@ -481,3 +481,30 @@ test('backup sync pulls recent Meta leads once, updates the live pulse and notif
   const {leads}=await api('');
   assert.deepEqual([leads[0].name,leads[0].phone,leads[0].source,leads[0].channel],['Vali','+998901112233','Instagram Ads','paid']);
 });
+
+test('a never-expiring System User token is exchanged for the page token on save', async t => {
+  const app=express(), http=fetch;
+  app.use(express.json());
+  let stored;
+  const db={collection:()=>({doc:()=>({get:async()=>({exists:!!stored,data:()=>stored}),set:async value=>{stored=value;}})})};
+  require('../crm')(app,{authRequired:(req,res,next)=>{req.user={role:'super_admin'};next();},canAccess:()=>true,getDb:()=>db,encryptionSecret:'test'});
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>server.close());
+  const api=(path,method,body)=>http('http://127.0.0.1:'+server.address().port+'/api/crm/'+path,{method,headers:{'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
+  const seen=[];
+  t.mock.method(global,'fetch',async(url,options)=>{
+    assert.equal(url.hostname,'graph.facebook.com');
+    seen.push([url.pathname,options.headers.Authorization]);
+    if (url.pathname==='/v27.0/me') return Response.json({id:'555',name:'LeadsSync'});
+    if (url.pathname==='/v27.0/me/accounts') return Response.json({data:[{id:'789',name:'Planet',category:'Print',access_token:'page-from-system-user'}]});
+    if (url.pathname==='/v27.0/789') return Response.json({id:'789',name:'Planet',subscribed_apps:{data:[{id:'123',subscribed_fields:['leadgen']}]}});
+    return Response.json({error:{code:100}},{status:400});
+  });
+  const saved=await api('channel','PUT',{setup:'leadgen',META_APP_ID:'123',META_APP_SECRET:'secret',META_PAGE_TOKEN:'system-user-token'});
+  assert.equal(saved.status,200);
+  assert.equal((await (await api('channel','GET')).json()).values.META_PAGE_ID,'789');
+  const check=await (await api('check','POST')).json();
+  assert.equal(check.subscribed,true);
+  assert.equal(seen.at(-1)[1],'Bearer page-from-system-user');
+});

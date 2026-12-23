@@ -48,8 +48,18 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       if (env().META_APP_ID && env().META_APP_ID !== values.META_APP_ID && (!req.body.META_APP_SECRET?.trim() || !req.body.META_PAGE_TOKEN?.trim())) fail('Yangi ilova uchun ikkala kalitni qayta kiriting.');
       values.META_GRAPH_VERSION ||= 'v27.0';
       values.META_VERIFY_TOKEN ||= crypto.randomBytes(32).toString('hex');
-      const page = await context.run(values, () => graph('me','id,name,category'));
-      if (!/^\d+$/.test(page.id) || !page.category) fail('Facebook sahifasi topilmadi. Page Access Tokenni tekshiring.');
+      let page = await context.run(values, () => graph('me','id,name,category'));
+      if (!page.category) {
+        // System User (yoki foydalanuvchi) tokeni berilgan: undan sahifa tokenini olamiz.
+        // Muddatsiz System User tokenidan olingan sahifa tokeni ham muddatsiz bo‘ladi.
+        const pages = (await context.run(values, () => graph('me','id,name,category,access_token',false,'/accounts'))).data || [];
+        const previous = String(env().META_PAGE_ID || '');
+        page = pages.find(p => String(p.id) === previous && p.access_token) || (pages.length === 1 ? pages[0] : null);
+        if (!page) fail(pages.length ? 'Token bir nechta sahifaga ega. Kerakli sahifaning Page Access Tokenini kiriting.' : 'Tokenga Facebook sahifasi biriktirilmagan. Business sozlamalarida tizim foydalanuvchisiga sahifani biriktiring.');
+        values.META_PAGE_TOKEN = String(page.access_token || '');
+        if (!values.META_PAGE_TOKEN) fail('Sahifa tokeni olinmadi. pages_show_list va pages_read_engagement ruxsatlarini tekshiring.');
+      }
+      if (!/^\d+$/.test(page.id)) fail('Facebook sahifasi topilmadi. Page Access Tokenni tekshiring.');
       values.META_PAGE_ID = String(page.id);
     }
     if (values.META_AD_ACCOUNT_ID && !/^(act_)?\d+$/.test(values.META_AD_ACCOUNT_ID)) fail('Ads hisob ID noto‘g‘ri.');
