@@ -1019,7 +1019,9 @@ app.post("/api/telegram/send-design", authRequired, async (req, res) => {
 // Takroriy chaqiruv xavfsiz: eslatma kuniga, haftalik hisobot haftasiga bir martadan ortiq yuborilmaydi.
 app.get("/api/cron/crm", async (req,res) => {
   if (!process.env.CRON_SECRET || req.get("authorization") !== 'Bearer '+process.env.CRON_SECRET) return res.sendStatus(401);
-  try { res.json(await crm.sendReminders()); } catch { res.sendStatus(503); }
+  const [reminders, meta] = await Promise.allSettled([crm.sendReminders(), crm.syncRecentLeads()]);
+  if (reminders.status === 'rejected') return res.sendStatus(503);
+  res.json({ ...reminders.value, meta: meta.status === 'fulfilled' ? meta.value : { error: meta.reason?.message } });
 });
 app.get("/api/cron/deadlines", async (req, res) => {
   const secret = String(process.env.CRON_SECRET || "");
@@ -1509,6 +1511,8 @@ if (require.main === module) {
   dbReady
   .then(() => {
     setInterval(() => crm.sendReminders().catch(err => console.error('CRM reminders:',err.message)),60000).unref();
+    // Meta lidlarini zaxira tarzda har 2 daqiqada tekshirish (webhook asosiy yo'l).
+    setInterval(() => crm.syncRecentLeads().catch(err => console.error('Meta sync:',err.message)),120000).unref();
     app.listen(PORT, () => {
       console.log(`✅ Planet Print server is live on port ${PORT}`);
     });

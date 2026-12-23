@@ -113,20 +113,16 @@ Telegram kontakt va webhook talablari: https://core.telegram.org/bots/api#keyboa
 
 ## CRM va Meta Lead Ads
 CRM → Lidlar bo‘limida hisobot sanasini tanlang yoki “Bugun”ni bosing. Tushgan lidlar Toshkent vaqtidagi kelish sanasi, sotuvlar esa kartadagi sotuv sanasi bo‘yicha hisoblanadi. “Sotuv” bosqichida tannarx va sotuv narxini butun so‘mda kiriting. Foyda sotuv narxidan tannarxni ayirish orqali hisoblanadi. Ikkala narx ham kiritilmaguncha sotuv faqat soniga qo‘shiladi. Bu hisob moliya bo‘limiga yozilmaydi.
-
+## CRM
 Meta importida faqat oxirgi 24 soatda tushgan, CRMga birinchi marta qo‘shilgan lidlar haqida Telegram xabari yuboriladi. Avval saqlangan kartani “Telegramimga yuborish” orqali o‘z shaxsiy bot chatingizga yuborishingiz mumkin.
 
-CRM voronkasi kartochkani bosib tahrirlanadi. Mas’ul xodim CRM ruxsatiga ega platforma foydalanuvchilari ro‘yxatidan tanlanadi. Qayta bog‘lanish sanasi kalendar orqali belgilanadi; bajarilgan vazifani belgilang yoki keyingi sanaga ko‘chiring. Sana filtri tanlangan kunning lidlarini ko‘rsatadi.
+Ism va telefonni kiriting. Manba va izoh ixtiyoriy. “Lid qo‘shish” yangi kartani saqlaydi. “Telegramimga yuborish” orqali kartani shaxsiy botga yuborish mumkin. Sayt arizalari alohida `site_requests` kolleksiyasida saqlanadi va CRM → Saytdan kelgan arizalar bo‘limida ko‘rinadi.
 
 Toshkent vaqti bo‘yicha qayta aloqa sanasi va soatini belgilang. Xodim botga telefon raqami orqali bog‘langan bo‘lishi kerak. Yangi lid va eslatma tugmalaridan yoki shaxsiy chatda `/crm`, `/crm Ali` orqali ishlang. Mas’ulsiz lid birinchi amalni bajargan xodimga biriktiriladi. Qayta aloqa uchun botning savoliga `25.12.2027 14:30` shaklida kelajakdagi vaqtni yozing. Gaplashildi tugmasi rejalashtirilgan vazifani bajarilgan deb belgilaydi.
 
 Doimiy Node serveri har daqiqada tekshiradi. Vercel uchun `CRON_SECRET` ni belgilang va tashqi rejalashtiruvchidan har daqiqada `GET /api/cron/crm` so‘rovini `Authorization: Bearer <CRON_SECRET>` bilan yuboring. Rejalashtiruvchi bo‘lmasa, CRM ro‘yxati ochilganda va mavjud kunlik cron ishlaganda muddati kelgan eslatmalar tekshiriladi. Yopilgan lidlarga eslatma yuborilmaydi.
 
 Instagram professional hisobining raqamli ID sini Kanallarda saqlang yoki `META_INSTAGRAM_ID` ni belgilang. Instagram uchun ham shu callback va Verify Token orqali `messages` va `comments` hodisalarini ulang. Hisob obunasini haqiqiy Direct xabari va izoh bilan tekshiring. Bir yuboruvchining oxirgi 80 ta hodisasi bitta kartada ko‘rinadi. Eski lidlarni olish tugmasi faqat Meta taqdim etadigan reklama anketalarini import qiladi. Import botga ommaviy bildirishnoma yubormaydi.
-
-Superadmin CRM → Kanallar oynasida Meta kanalini sozlashi mumkin. Sozlamalar `crm_private/meta` hujjatida AES-256-GCM bilan shifrlanadi. Hostingdagi JWT_SECRET barqaror bo‘lishi kerak; uni o‘zgartirishdan oldin kanal kalitlarini qayta kiritishga tayyorlang. Firestore mijoz qoidalari `crm_private` uchun o‘qish va yozishni taqiqlashi kerak; server Admin SDK orqali ishlaydi. Bo‘sh maxfiy maydon oldingi qiymatni saqlaydi. “Sahifani leadgen kanaliga ulash” Meta Page obunasini yaratadi; Meta ilovasidagi Webhooks callback sozlamasi alohida bajariladi. Kanal sozlamasi saqlanishi haqiqiy lid kelgani degani emas — test lid bilan tekshiring.
-
-CRM bo‘limiga kirish uchun foydalanuvchiga `crm` ruxsatini bering. Superadmin avtomatik kiradi. Lidlar Firestore `crm_leads` kolleksiyasida saqlanadi; moliya bilan aralashmaydi. Lidni manba, mas’ul, sana va holat bo‘yicha saralash mumkin.
 
 Hosting muhitida quyidagilarni sozlang (maxfiy tokenlarni brauzerga yoki gitga joylamang):
 - META_APP_ID, META_APP_SECRET
@@ -139,3 +135,7 @@ Meta ilovasida HTTPS callback: `https://DOMEN/api/crm/meta/webhook`. Verify toke
 
 Ads Manager havolasi reklama kabinetini ochadi; kampaniya yaratish va reklama xarajatlarini ichki boshqarish bu modulga kirmaydi. Haqiqiy hisob bilan yakuniy tekshiruv uchun yuqoridagi sozlamalar zarur.
 Meta qo‘llanma: https://developers.facebook.com/docs/graph-api/webhooks/getting-started/webhooks-for-leadgen/
+### Meta lidlari: real vaqt rejimi
+Meta `leadgen` webhooki (`/api/crm/meta/webhook`) lidni darhol `crm_leads` ga `meta-<leadgen_id>` ID bilan yozadi va `crm_state/pulse` hujjatini yangilaydi. CRM sahifasi `GET /api/crm/pulse` ni har 5 soniyada tekshiradi, o‘zgarish bo‘lsa ro‘yxatni qayta yuklaydi va yangi lidni “YANGI” belgisi, ovoz va brauzer bildirishnomasi bilan ko‘rsatadi.
+
+Zaxira: `syncRecentLeads()` faol anketalardan oxirgi lidlarni `time_created` filtri bilan tortadi — doimiy Node serverida har 2 daqiqada, Vercel’da `GET /api/cron/crm` (Bearer `CRON_SECRET`) orqali va CRMdagi “Meta lidlarini hozir tekshirish” tugmasi (`POST /api/crm/sync`) bilan. Takroriy lid yaratilmaydi, Telegram xabari faqat birinchi saqlashda yuboriladi.

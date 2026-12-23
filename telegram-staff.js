@@ -1149,7 +1149,7 @@ function createTelegramStaff({ app, crm, authRequired, superAdminRequired, teleg
       if (link?.chatId) chatIds.add(String(link.chatId));
     }
     const lines = [
-      "🔥 <b>Yangi lid (CRM)</b>",
+      lead.status ? "🔥 <b>Yangi lid (CRM)</b>" : "<b>Saytdan yangi ariza</b>",
       ...(lead.createdAt ? ['📅 '+new Date(lead.createdAt).toLocaleString('ru-RU',{timeZone:'Asia/Tashkent',dateStyle:'short',timeStyle:'short'})+' (Toshkent)'] : []),
       `👤 Ism: <b>${h(lead.name || "Mijoz")}</b>`,
       `📞 Telefon: <b>${h(lead.phone || "-")}</b>`,
@@ -1164,7 +1164,7 @@ function createTelegramStaff({ app, crm, authRequired, superAdminRequired, teleg
     const text = lines.join("\n");
     let sent = 0, failed = 0;
     for (const chatId of chatIds) {
-      try { await sendText(chatId, text, crmButtons(lead.id)); sent++; }
+      try { await sendText(chatId, text, lead.status ? crmButtons(lead.id) : undefined); sent++; }
       catch (err) { failed++; console.error("CRM lead Telegram delivery failed:", err.message); }
     }
     return { sent, failed };

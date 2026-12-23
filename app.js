@@ -452,7 +452,7 @@ const TOKEN_KEY = "pp_token_v1";
     function showPage(page) {
       const btn = el.tabs.querySelector(`[data-page="${page}"]`);
       if (!btn) return false;
-      if (page === "crm") { loadCRM(); loadCRMChannel(); }
+      if (page === "crm") { loadCRM(); loadCRMChannel(); startCRMLive(); }
       Array.from(el.tabs.querySelectorAll(".tab")).forEach(b => b.classList.remove("active"));
       btn.classList.add("active");
       el.pages.forEach((x) => x.classList.remove("active"));
@@ -1963,9 +1963,14 @@ const TOKEN_KEY = "pp_token_v1";
       }
     }
     function logout() {
+      crmEl('crmForm').reset();
+      crmEl('siteRequests').open = false;
+      crmEl('siteRequestList').replaceChildren();
+      crmEl('crmMessage').textContent = '';
       crmEl('crmChannelForm').reset();
       crmEl('crmWebhookSetup').hidden = true;
       crmEl('crmChannelFilter').value = '';
+      stopCRMLive();
       ++crmRequest;
       crmData = {leads:[],statuses:[]};
       crmEl('crmDay').value='';
@@ -2608,6 +2613,12 @@ async function loadCRM() {
   try {
     const result = await apiRequest('/api/crm');
     if (request !== crmRequest) return;
+    if (crmKnownIds) {
+      const fresh = result.leads.filter(l => !crmKnownIds.has(l.id));
+      for (const l of fresh) crmFreshIds.add(l.id);
+      if (fresh.length) crmAnnounce(fresh);
+    }
+    crmKnownIds = new Set(result.leads.map(l => l.id));
     crmData = result;
     crmOptions('crmOwner',[['-','Mas’ulsiz'],...result.employees.map(u=>[u.id,u.name])]);
     updateAdFilters();
@@ -2679,13 +2690,13 @@ function renderCRM() {
   crmEl('crmCount').textContent = 'Ko‘rsatilgan lidlar: '+rows.length+' · Tanlangan manba va reklama bo‘yicha jami: '+pool.length;
   if (!rows.length) {
     crmEl('crmLeads').textContent = crmEl('crmChannelFilter').value==='paid' && !crmData.leads.some(l=>l.channel==='paid')
-      ? 'Target lidlari hali yo‘q. Kanallarda Meta sahifasini ulang va anketalarni sinxronlang. Reklama ma’lumoti yetishmasa, “Meta · manba aniqlanmagan” bo‘limini tekshiring.'
-      : 'Tanlangan filtrlar bo‘yicha lid topilmadi.';
+      ? 'Target lidlari hali yo‘q. Meta sahifasini ulang va anketalarni sinxronlang. Reklama ma’lumoti yetishmasa, “Meta · manba aniqlanmagan” bo‘limini tekshiring.'
+      : crmData.leads.length ? 'Tanlangan filtrlar bo‘yicha lid topilmadi.' : 'Hozircha lid yo‘q. Meta reklamasidan lid tushishi bilan shu yerda ko‘rinadi.';
     return;
   }
   crmEl('crmLeads').innerHTML = crmData.statuses.filter(s => (!status || s === status) && (!crmQueue || rows.some(l=>l.status===s))).map((s,i) => {
     const leads = rows.filter(l => l.status === s);
-    return `<section class="crm-column" style="--stage-color:${['#3498db','#df6554','#db9529','#8b5cf6','#e9a23b','#008c9e','#22a06b','#8993a4'][crmData.statuses.indexOf(s)]}"><h3>${crmEscape(crmStage(s))} <span>${leads.length}</span></h3><div class="crm-column-cards">${leads.map(l => `<button type="button" class="crm-deal" data-lead="${crmEscape(l.id)}"><strong>${crmEscape(l.name)}</strong><span>${crmEscape(l.phone || 'Telefon yo‘q')}</span><small>${crmEscape(l.source)} · ${crmStamp(l.lastInbound || l.createdAt)}</small>
+    return `<section class="crm-column" style="--stage-color:${['#3498db','#df6554','#db9529','#8b5cf6','#e9a23b','#008c9e','#22a06b','#8993a4'][crmData.statuses.indexOf(s)]}"><h3>${crmEscape(crmStage(s))} <span>${leads.length}</span></h3><div class="crm-column-cards">${leads.map(l => `<button type="button" class="crm-deal${crmFreshIds.has(l.id) ? ' is-new' : ''}" data-lead="${crmEscape(l.id)}"><strong>${crmFreshIds.has(l.id) ? '<em class="crm-new-badge">YANGI</em> ' : ''}${crmEscape(l.name)}</strong><span>${crmEscape(l.phone || 'Telefon yo‘q')}</span><small>${crmEscape(l.source)} · ${crmStamp(l.lastInbound || l.createdAt)}</small>
       ${l.channel==='paid' ? '<strong>'+crmEscape(l.campaignName || l.campaignId || 'Target')+'</strong><small>'+crmEscape([l.adSetName || l.adSetId,l.adName || l.adId].filter(Boolean).join(' / '))+'</small>' : ''}
       ${l.status==='Sotuv' ? `<span class="crm-sale">Sotuv · ${crmEscape(l.saleDate?.split('-').reverse().join('.') || 'Sana kiritilmagan')}<br>Tannarx · ${crmSum(l.costPrice)}<br>Sotildi · ${crmSum(l.salePrice)}<br><b>Foyda · ${crmSum(l.profit)}</b></span>` : ''}
       ${l.tasks?.length ? '<small>'+crmEscape(l.tasks[0].recipient)+' · '+crmEscape(l.tasks[0].state)+'</small>' : ''}
@@ -2701,10 +2712,11 @@ crmEl('crmCalendar').addEventListener('change', renderCRM);
 crmEl('crmCalendarClear').addEventListener('click', () => { crmEl('crmCalendar').value = ''; renderCRM(); });
 crmEl('crmLeads').addEventListener('click', event => {
   const card = event.target.closest('[data-lead]'); if (!card) return;
+  if (crmFreshIds.delete(card.dataset.lead)) { card.classList.remove('is-new'); card.querySelector('.crm-new-badge')?.remove(); }
   const l = crmData.leads.find(l => l.id === card.dataset.lead); if (!l) return;
   const employees = crmData.employees || [];
   crmEl('crmDetailBody').innerHTML = `<form class="crm-detail-form" data-id="${crmEscape(l.id)}">
-    <h2>${crmEscape(l.name)}</h2><p>${crmEscape(l.phone)} · ${crmEscape(l.source)}</p>
+    <h2>${crmEscape(l.name)}</h2><p>${l.phone ? `<a href="tel:${crmEscape(l.phone.replace(/[^\d+]/g,''))}">${crmEscape(l.phone)}</a>` : 'Telefon yo‘q'} · ${crmEscape(l.source)}</p>
     <input type="hidden" name="revision" value="${crmEscape(l.revision)}">
     <button type="button" class="ghost" id="crmTelegramSelf">Telegramimga yuborish</button>
     <small>${crmStamp(l.createdAt)} · ${crmEscape([l.email,l.campaignName || l.utmCampaign,l.adName,l.service,l.workTitle].filter(Boolean).join(' · '))}</small>
@@ -2797,13 +2809,6 @@ crmEl('crmCheck').addEventListener('click', async () => {
   try { const r = await apiRequest('/api/crm/check', { method: 'POST' }); crmEl('crmMessage').textContent = `${r.name}: ${r.subscribed ? 'leadgen obunasi faol' : 'sahifa ochildi, leadgen obunasi tasdiqlanmadi'}`; }
   catch(e) { crmEl('crmMessage').textContent = e.message; }
 });
-async function crmSubmit(event, url, method) {
-  event.preventDefault(); const form = event.target; const button = form.querySelector('button'); button.disabled = true;
-  try { await apiRequest(url, { method, body: JSON.stringify(Object.fromEntries(new FormData(form))) }); crmEl('crmMessage').textContent = 'Saqlandi'; if (form.id === 'crmForm') { form.reset(); crmEl('crmChannelFilter').value='other'; crmQueue=0; } await loadCRM(); }
-  catch(e) { crmEl('crmMessage').textContent = e.message; } finally { button.disabled = false; }
-}
-crmEl('crmForm').addEventListener('submit', e => crmSubmit(e, '/api/crm/leads', 'POST'));
-crmEl('crmLeads').addEventListener('submit', e => crmSubmit(e, '/api/crm/leads/' + encodeURIComponent(e.target.dataset.id), 'PATCH'));
 async function loadCRMChannel() {
   crmEl('crmChannel').classList.toggle('hidden', !isSuperAdmin());
   if (!isSuperAdmin()) return;
@@ -2849,7 +2854,45 @@ crmEl('crmSubscribe').addEventListener('click', async event => {
   finally { event.target.disabled = false; }
 });
 
-// --- Ads Manager, Portfolio, Smart Redirects & Public Showcase ---
+crmEl('crmForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget, button = form.querySelector('button');
+  if (button.disabled) return;
+  button.disabled = true;
+  const message = crmEl('crmMessage');
+  message.textContent = 'Saqlanmoqda…';
+  try {
+    await apiRequest('/api/crm/leads', { method:'POST', body:JSON.stringify(Object.fromEntries(new FormData(form))) });
+    form.reset();
+    for (const key of ['crmSource','crmFilter','crmOwner','crmSearch','crmCalendar','crmDay']) crmEl(key).value = '';
+    crmEl('crmDayMode').value = 'receivedDate';
+    crmQueue = 0;
+    message.textContent = 'Lid “Yangi” bosqichiga qo‘shildi.';
+    form.elements.namedItem('name').focus();
+    await loadCRM();
+  } catch(e) { message.textContent = e.message; }
+  finally { button.disabled = false; }
+});
+
+crmEl('siteRequests').ontoggle = async function() {
+  const list = crmEl('siteRequestList');
+  list.replaceChildren();
+  if (!this.open) return;
+  const user = state.currentUser;
+  list.textContent = 'Yuklanmoqda…';
+  try {
+    const {items} = await apiRequest('/api/crm/site-requests');
+    if (!this.open || user !== state.currentUser) return;
+    list.textContent = items.length ? '' : 'Hozircha ariza yo‘q.';
+    for (const item of items) {
+      const row = document.createElement('p');
+      row.textContent = [crmStamp(item.createdAt), item.name, item.phone, item.workTitle, item.service, item.notes].filter(Boolean).join(' · ');
+      list.append(row);
+    }
+  } catch(e) { list.textContent = e.message; }
+};
+
+// Portfolio, redirects and public showcase
 let publicConfig = { pixelId: '', contacts: {} };
 let publicPortfolioItems = [];
 let publicSelectedCategory = 'Barchasi';
@@ -3217,6 +3260,69 @@ crmEl('crmImport').onclick = async event => {
   finally { button.disabled = false; await origLoadCRM(); }
 };
 const origLoadCRM = loadCRM;
+
+// --- Real vaqt rejimi: yangi lidlar sahifani yangilamasdan ko‘rinadi ---
+var crmFreshIds = new Set();
+var crmLiveTimer = null, crmLivePulse = null, crmKnownIds = null, crmLiveBusy = false;
+function crmLiveStatus(text, ok = true) {
+  crmEl('crmLiveText').textContent = text;
+  crmEl('crmLive').classList.toggle('offline', !ok);
+}
+function crmBeep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.frequency.value = 880; gain.gain.value = 0.08;
+    osc.connect(gain).connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + 0.18);
+    osc.onended = () => ctx.close();
+  } catch {}
+}
+function crmAnnounce(leads) {
+  const text = leads.length === 1 ? `Yangi lid: ${leads[0].name} · ${leads[0].source || ''}` : `${leads.length} ta yangi lid tushdi`;
+  crmEl('crmMessage').textContent = '🔔 ' + text;
+  crmBeep();
+  if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+    try { new Notification('Planet Print CRM', { body: text, tag: 'crm-lead' }); } catch {}
+  }
+}
+async function crmLiveTick() {
+  if (crmLiveBusy || !state.currentUser || !crmEl('crm').classList.contains('active')) return;
+  crmLiveBusy = true;
+  try {
+    const pulse = await apiRequest('/api/crm/pulse');
+    const changed = crmLivePulse !== null && pulse.at && pulse.at !== crmLivePulse;
+    crmLivePulse = pulse.at || '';
+    crmLiveStatus('Jonli rejim yoqilgan · oxirgi tekshiruv ' + new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    if (changed) {
+      if (crmEl('crmDetail').open) { crmLiveStatus('CRMda o‘zgarish bor · kartani yopganingizda yangilanadi'); crmLivePulse = '__pending__'; }
+      else await origLoadCRM();
+    }
+  } catch { crmLiveStatus('Jonli aloqa uzildi · qayta ulanmoqda…', false); }
+  finally { crmLiveBusy = false; }
+}
+function startCRMLive() {
+  if (crmLiveTimer) return;
+  if ('Notification' in window && Notification.permission === 'default') Promise.resolve(Notification.requestPermission()).catch(() => {});
+  crmLivePulse = null;
+  crmLiveTick();
+  crmLiveTimer = setInterval(crmLiveTick, 5000);
+}
+function stopCRMLive() {
+  clearInterval(crmLiveTimer); crmLiveTimer = null; crmLivePulse = null; crmKnownIds = null; crmFreshIds.clear();
+}
+crmEl('crmDetail').addEventListener('close', () => { if (crmLivePulse === '__pending__') { crmLivePulse = null; origLoadCRM(); } });
+crmEl('crmSync').onclick = async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  crmEl('crmMessage').textContent = 'Meta’dan oxirgi lidlar tekshirilmoqda…';
+  try {
+    const r = await apiRequest('/api/crm/sync', { method: 'POST' });
+    crmEl('crmMessage').textContent = !r.configured ? 'Meta kanali hali sozlanmagan. Pastdagi “Meta Ads · target lidlarini ulash” bo‘limini to‘ldiring.'
+      : r.added ? `${r.added} ta yangi lid olindi (${r.forms} ta anketa tekshirildi).` : `Yangi lid yo‘q. ${r.forms} ta faol anketa tekshirildi.`;
+    await origLoadCRM();
+  } catch (e) { crmEl('crmMessage').textContent = e.message; }
+  finally { button.disabled = false; }
+};
 setInterval(()=>{
   if (state.currentUser && !document.hidden && crmEl('crm').classList.contains('active') && !crmEl('crmDetail').open) origLoadCRM();
 },20000);

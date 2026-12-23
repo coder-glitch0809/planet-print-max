@@ -199,7 +199,21 @@
       <section id="crm" class="page">
         <div class="card panel">
           <div class="section-heading"><h2>CRM</h2><button type="button" id="crmRefresh" class="ghost">Yangilash</button></div>
+          <h3>Yangi lid qo‘shish</h3>
+          <form id="crmForm" class="crm-controls">
+            <label>Ism<input name="name" required maxlength="120"></label>
+            <label>Telefon<input name="phone" type="tel" required maxlength="40" placeholder="+998"></label>
+            <label>Manba<input name="source" list="leadSources" maxlength="80" placeholder="Qo‘lda"></label>
+            <datalist id="leadSources"><option value="Target"><option value="Instagram"><option value="Facebook"><option value="Telegram"><option value="Sayt"><option value="Tavsiya"></datalist>
+            <label>Izoh<input name="notes" maxlength="1500"></label>
+            <button type="submit">Lid qo‘shish</button>
+          </form>
+          <div class="crm-live" id="crmLive"><span class="crm-live-dot" aria-hidden="true"></span><span id="crmLiveText">Jonli rejim: yangi lidlar avtomatik ko‘rinadi</span><button type="button" id="crmSync" class="ghost small-btn">Meta lidlarini hozir tekshirish</button></div>
           <p id="crmMessage" role="status"></p>
+          <details id="siteRequests"><summary>Saytdan kelgan arizalar</summary>
+            <p class="section-help">Arizalar CRMga avtomatik qo‘shilmaydi.</p>
+            <div id="siteRequestList"></div>
+          </details>
           <details id="crmChannel" class="hidden">
             <summary>Meta Ads · target lidlarini ulash</summary>
             <p id="crmConnection" role="status"></p>
@@ -263,12 +277,6 @@
             <label>Reklama guruhi<select id="crmAdSet"></select></label>
             <label>Reklama<select id="crmAd"></select></label>
           </div></details>
-          <details><summary>+ Lid qo‘shish</summary>
-          <form id="crmForm" class="crm-controls">
-            <label>Ism<input name="name" required maxlength="120"></label>
-            <label>Telefon<input name="phone" type="tel" required maxlength="40"></label>
-            <button type="submit">Qo‘shish</button>
-          </form></details>
           <div class="crm-controls">
             <label>Qidiruv<input id="crmSearch" placeholder="Ism, telefon yoki reklama ID"></label>
             <label>Mas’ul<select id="crmOwner"></select></label>

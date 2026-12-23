@@ -676,3 +676,13 @@ td .small-btn { margin-bottom: 4px; }
 #crm .crm-controls select, #crm .crm-controls input { width:100% }
 #crm .crm-detail-form, #crm .crm-deal { overflow-wrap:anywhere }
 #crm .crm-detail-form details { max-height:220px; overflow:auto }
+
+/* CRM jonli rejim */
+.crm-live{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:12px 0 4px;padding:8px 12px;border-radius:8px;background:#22a06b14;font-size:13px}
+.crm-live-dot{width:9px;height:9px;border-radius:50%;background:#22a06b;box-shadow:0 0 0 0 #22a06b88;animation:crmPulse 2s infinite}
+.crm-live.offline{background:#ee444414}.crm-live.offline .crm-live-dot{background:#c0392b;animation:none}
+.crm-live button{margin-left:auto}
+@keyframes crmPulse{0%{box-shadow:0 0 0 0 #22a06b88}70%{box-shadow:0 0 0 8px #22a06b00}100%{box-shadow:0 0 0 0 #22a06b00}}
+.crm-deal.is-new{border-color:#22a06b;box-shadow:0 0 0 2px #22a06b55}
+.crm-new-badge{font-style:normal;font-size:10px;font-weight:700;letter-spacing:.04em;background:#22a06b;color:#fff;border-radius:4px;padding:2px 6px;vertical-align:middle}
+@media (prefers-reduced-motion:reduce){.crm-live-dot{animation:none}}

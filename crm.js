@@ -64,7 +64,24 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     if (!env().META_VERIFY_TOKEN) fail('Avval Meta sozlamalarini saqlang.');
     res.set('Cache-Control','no-store').json({token:env().META_VERIFY_TOKEN});
   }));
-  const collection = () => { const db = getDb(); if (!db && !memoryAllowed) throw Error('Database unavailable'); return db?.collection('crm_leads'); };
+  const requests = new Map();
+  const collection = (name = 'crm_leads') => { const db = getDb(); if (!db && !memoryAllowed) throw Error('Database unavailable'); return db?.collection(name); };
+  // Real vaqt: har qanday lid o‘zgarishida "pulse" yangilanadi, brauzer uni tez-tez tekshiradi.
+  let pulseMemory = { at: '', lastLead: null };
+  async function touch(lead) {
+    const value = { at: new Date().toISOString(), ...(lead ? { lastLead: { id: lead.id, name: lead.name || '', source: lead.source || '', createdAt: lead.createdAt || '' } } : {}) };
+    pulseMemory = { ...pulseMemory, ...value };
+    await getDb()?.collection('crm_state').doc('pulse').set(value, { merge: true }).catch(() => {});
+  }
+  async function readPulse() {
+    const doc = await getDb()?.collection('crm_state').doc('pulse').get();
+    return doc?.exists ? { at: '', lastLead: null, ...doc.data() } : pulseMemory;
+  }
+  async function loadEnv() {
+    const db = getDb();
+    const doc = db ? await db.collection('crm_private').doc('meta').get() : null;
+    return { ...process.env, ...(doc?.exists ? decrypt(doc.data()) : {}) };
+  }
   const calendar = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tashkent', year:'numeric',month:'2-digit',day:'2-digit' });
   const today = () => calendar.format(new Date());
   function saleDay(lead) {
@@ -114,7 +131,7 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       else await col.doc(id).update(value);
     } else if (!create || !memory.has(id)) memory.set(id, { ...memory.get(id), ...value });
   }
-  async function graph(id, fields, subscribe = false, edge = '', after = '') {
+  async function graph(id, fields, subscribe = false, edge = '', after = '', extra = {}) {
     const missing = required.filter(k => !env()[k] && !(id==='me' && k==='META_PAGE_ID'));
     if (missing.length) fail('Meta kanali sozlanmagan. Yetishmayapti: ' + missing.join(', '));
     if (!/^v\d+\.\d+$/.test(env().META_GRAPH_VERSION || '')) fail('Meta Graph API versiyasi noto‘g‘ri.');
@@ -123,6 +140,7 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     if (id==='me') url.searchParams.set('appsecret_proof',crypto.createHmac('sha256',env().META_APP_SECRET).update(env().META_PAGE_TOKEN).digest('hex'));
     if (edge) url.searchParams.set('limit','50');
     if (after) url.searchParams.set('after',after);
+    for (const [key,value] of Object.entries(extra)) url.searchParams.set(key,value);
     const response = await fetch(url, { method: subscribe ? 'POST' : 'GET', headers: { Authorization: `Bearer ${env().META_PAGE_TOKEN}`, ...(subscribe ? {'Content-Type':'application/x-www-form-urlencoded'} : {}) }, ...(subscribe ? { body: 'subscribed_fields=leadgen' } : {}), signal: AbortSignal.timeout(10000) });
     const data = await response.json();
     if (!response.ok || data.error) {
@@ -166,15 +184,27 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     return { name: page.name, subscribed };
   }
   app.post('/api/crm/check', authRequired, guard, wrap(async (_req, res) => {
-    res.json(await pageSubscription());
+    const result = await pageSubscription();
+    const sync = await readSyncState();
+    res.json({ ...result, lastSyncAt: sync.at || '', lastSyncAdded: sync.added || 0 });
+  }));
+  // Brauzer har bir necha soniyada shu yengil so‘rovni yuboradi; o‘zgarish bo‘lsa to‘liq ro‘yxatni oladi.
+  app.get('/api/crm/pulse', authRequired, guard, wrap(async (_req, res) => {
+    res.set('Cache-Control','no-store').json(await readPulse());
+  }));
+  app.get('/api/crm/site-requests', authRequired, guard, wrap(async (_req,res) => {
+    const col = collection('site_requests');
+    const items = col ? (await col.orderBy('createdAt','desc').get()).docs.map(d=>d.data()) : [...requests.values()].reverse();
+    res.json({ items });
   }));
   app.post('/api/crm/leads', authRequired, guard, wrap(async (req, res) => {
     const name = String(req.body.name || '').trim().slice(0,120), phone = String(req.body.phone || '').trim().slice(0,40);
     if (!name || !phone) return res.status(400).json({ error: 'Ism va telefon kerak' });
     const id = crypto.randomUUID();
-    const leadDoc = { id, name, phone, status: statuses[0], source: 'Qo‘lda', notes: String(req.body.notes || '').trim().slice(0, 1000), owner: '', createdAt: new Date().toISOString() };
+    const source = String(req.body.source || '').trim().slice(0,80) || 'Qo‘lda';
+    const leadDoc = { id, name, phone, source, status: statuses[0], notes: String(req.body.notes || '').trim().slice(0, 1500), owner: '', createdAt: new Date().toISOString(), revision: crypto.randomUUID() };
     await save(id, leadDoc, true);
-    if (notifyLead) await notifyLead(leadDoc).catch(() => {});
+    await touch(leadDoc);
     res.status(201).json({ id });
   }));
   const publicRate = new Map();
@@ -246,11 +276,13 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     const source = workTitle ? 'Sayt · Qilingan ishlar' : redirectSlug ? `Yo‘naltirish (/${redirectSlug})` : (utmSource || fbclid) ? `Sayt · ${utmSource || 'Meta Ads'}` : 'Sayt (Zayavka)';
     const id = `web-${crypto.randomUUID()}`;
     const leadDoc = {
-      id, name, phone, status: statuses[0], source, notes, owner: '',
+      id, name, phone, source, notes,
       workId, workTitle, service, utmSource, utmMedium, utmCampaign, utmContent, fbclid, redirectSlug, landingUrl,
       createdAt: new Date().toISOString()
     };
-    await save(id, leadDoc, true);
+    const col = collection('site_requests');
+    if (col) await col.doc(id).create(leadDoc);
+    else requests.set(id, leadDoc);
     if (notifyLead) await notifyLead(leadDoc).catch(() => {});
     sendMetaCapiLead(leadDoc, req).catch(() => {});
     res.status(201).json({ ok: true, id });
@@ -277,17 +309,20 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
   }));
   async function modify(id, build) {
     const col = collection();
+    let result;
     if (!col) {
-      const result = build(memory.get(id));
+      result = build(memory.get(id));
       if (result) memory.set(id,result);
-      return result;
+    } else {
+      const ref = col.doc(id);
+      result = await getDb().runTransaction(async tx => {
+        const value = build((await tx.get(ref)).data());
+        if (value) tx.set(ref,value);
+        return value;
+      });
     }
-    const ref = col.doc(id);
-    return getDb().runTransaction(async tx => {
-      const result = build((await tx.get(ref)).data());
-      if (result) tx.set(ref,result);
-      return result;
-    });
+    if (result) await touch();
+    return result;
   }
   async function updateLead(id, input, actor, bot=false) {
     if (!/^[\w-]{1,100}$/.test(id)) fail('Lid noto‘g‘ri');
@@ -371,10 +406,14 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
   const adFields = 'id,created_time,field_data,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,platform,is_organic';
   async function storeAd(lead, notify) {
     const id = 'meta-'+lead.id;
-    const fields = Object.fromEntries((lead.field_data || []).map(f => [f.name,(f.values || []).join(', ')]));
+    const fields = Object.fromEntries((lead.field_data || []).map(f => [String(f.name || '').toLowerCase(),(f.values || []).join(', ')]));
+    const pick = (...names) => names.map(n => fields[n]).find(v => v && String(v).trim()) || '';
+    const phoneKey = Object.keys(fields).find(k => /phone|telefon|raqam|номер|тел/i.test(k));
+    const nameKey = Object.keys(fields).find(k => /name|ism|имя|fio|фио/i.test(k) && !/user|company|kompaniya/i.test(k));
     const source = /^(ig|instagram)$/i.test(lead.platform) ? 'Instagram Ads' : /^(fb|facebook)$/i.test(lead.platform) ? 'Facebook Ads' : 'Meta Lead Ads';
-    const doc = {id, name:fields.full_name || [fields.first_name,fields.last_name].filter(Boolean).join(' ') || 'Meta lid',
-      phone:fields.phone_number || fields.phone || '',email:fields.email || '',source, adId:lead.ad_id || '',adName:lead.ad_name || '',
+    const doc = {id, name:(pick('full_name') || [fields.first_name,fields.last_name].filter(Boolean).join(' ') || (nameKey && fields[nameKey]) || 'Meta lid').slice(0,120),
+      phone:(pick('phone_number','phone') || (phoneKey && fields[phoneKey]) || '').slice(0,40),email:pick('email'),city:pick('city'),source, revision:crypto.randomUUID(),
+      adId:lead.ad_id || '',adName:lead.ad_name || '',
       adSetId:lead.adset_id || '',adSetName:lead.adset_name || '',organic:typeof lead.is_organic === 'boolean' ? lead.is_organic : null,
       pageId:env().META_PAGE_ID, campaignId:lead.campaign_id || '',campaignName:lead.campaign_name || '',formId:lead.form_id || '',status:statuses[0],owner:'',notes:'',
       answers:Object.entries(fields).map(([key,value]) => key+': '+value).join('\n').slice(0,4000),
@@ -388,6 +427,7 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       }
       return Object.keys(patch).length ? {...old,...patch} : null;
     });
+    if (saved === doc) await touch(doc);
     if (saved === doc && notify && notifyLead) {
       const delivery = await notifyLead(doc).catch(()=>null);
       if (!delivery?.sent || delivery.failed) console.warn('CRM Meta Telegram delivery incomplete', {sent:delivery?.sent || 0,failed:delivery?.failed || 0});
@@ -406,6 +446,53 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       if (await storeAd({form_id:form,...item},age >= 0 && age < 86400000)) added++;
     }
     res.json({added,next});
+  }));
+  // Zaxira sinxronlash: webhook biror sabab bilan kelmasa ham, oxirgi lidlar Graph API orqali tortib olinadi.
+  async function readSyncState() {
+    const doc = await getDb()?.collection('crm_state').doc('meta_sync').get().catch(() => null);
+    return doc?.exists ? doc.data() : syncMemory;
+  }
+  let syncMemory = {}, syncing = null;
+  async function syncRecentLeads({ hours = 48 } = {}) {
+    if (syncing) return syncing;
+    syncing = (async () => {
+      const values = await loadEnv();
+      if (required.some(k => !values[k])) return { configured: false, added: 0 };
+      return context.run(values, async () => {
+        const state = await readSyncState();
+        const floor = Date.now() - hours * 3600000;
+        // Oxirgi muvaffaqiyatli sinxrondan 10 daqiqa oldinroqdan boshlab olamiz (kechikkan lidlar uchun).
+        const since = Math.floor(Math.max(floor, state.at ? Date.parse(state.at) - 600000 : floor) / 1000);
+        const startedAt = new Date().toISOString();
+        let added = 0, forms = 0, after = '';
+        do {
+          const batch = await graph(env().META_PAGE_ID,'id,status',false,'/leadgen_forms',after);
+          for (const form of batch.data || []) {
+            if (form.status && form.status !== 'ACTIVE') continue;
+            forms++;
+            let cursor = '';
+            do {
+              const page = await graph(form.id, adFields, false, '/leads', cursor,
+                { filtering: JSON.stringify([{ field: 'time_created', operator: 'GREATER_THAN', value: since }]) });
+              for (const item of page.data || []) {
+                const age = Date.now() - Date.parse(item.created_time);
+                if (await storeAd({ form_id: form.id, ...item }, age >= 0 && age < 86400000)) added++;
+              }
+              cursor = page.paging?.next && page.paging.cursors?.after || '';
+            } while (cursor);
+          }
+          after = batch.paging?.next && batch.paging.cursors?.after || '';
+        } while (after);
+        const result = { at: startedAt, added, forms };
+        syncMemory = result;
+        await getDb()?.collection('crm_state').doc('meta_sync').set(result).catch(() => {});
+        return { configured: true, ...result };
+      });
+    })().finally(() => { syncing = null; });
+    return syncing;
+  }
+  app.post('/api/crm/sync', authRequired, guard, wrap(async (_req, res) => {
+    res.json(await syncRecentLeads());
   }));
   async function instagram(entry) {
     if (!env().META_INSTAGRAM_ID || String(entry.id) !== env().META_INSTAGRAM_ID) return;
@@ -456,5 +543,5 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
     }
     res.json({ ok: true });
   }));
-  return { sendReminders, updateLead, listLeads, assign };
+  return { sendReminders, updateLead, listLeads, assign, syncRecentLeads };
 };

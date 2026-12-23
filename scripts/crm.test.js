@@ -26,15 +26,18 @@ test('CRM permissions, lead updates and webhook rejection', async t => {
  const request = async (path,method='GET',body,auth='allowed') => { const r = await fetch(`http://127.0.0.1:${server.address().port}/api/crm${path}`,{method,headers:{authorization:auth,'Content-Type':'application/json'},body:body ? JSON.stringify(body):undefined}); return {status:r.status,body:await r.json().catch(()=>null)}; };
  assert.equal((await request('','GET',null,'denied')).status,403);
  assert.equal((await request('/leads','POST',{})).status,400);
- const created = await request('/leads','POST',{name:'Ali',phone:'+998901234567'}); assert.equal(created.status,201);
+ const created = await request('/leads','POST',{name:'Ali',source:'Target',notes:'Banner',phone:'+998901234567'}); assert.equal(created.status,201);
  assert.equal((await request('/leads/'+created.body.id,'PATCH',{status:'Bog‘lanildi',notes:'Qo‘ng‘iroq qilindi',owner:'Vali'})).status,200);
  const data = (await request('')).body; assert.equal(data.leads.length,1); assert.equal(data.leads[0].owner,'Vali');
  assert.equal((await request('/leads/'+created.body.id,'PATCH',{status:'invalid'})).status,400);
+ assert.equal(data.leads[0].source,'Target');
  assert.equal((await request('/meta/webhook')).status,403);
  assert.equal((await request('/channel')).status,403);
  const missing = await request('/check','POST');
  assert.equal(missing.status,400);
  assert.match(missing.body.error,/META_/);
+ const pulse = await request('/pulse'); assert.equal(pulse.status,200); assert.ok(pulse.body.at);
+ const sync = await request('/sync','POST'); assert.equal(sync.status,200); assert.equal(sync.body.configured,false);
  assert.equal((await request('/leads/'+created.body.id,'PATCH',{status:'Yangi',followUpDate:'2026-02-30',ownerId:'staff1'})).status,400);
  assert.equal((await request('/leads/'+created.body.id,'PATCH',{status:'Yangi',followUpDate:'2020-01-01',ownerId:'missing'})).status,400);
  assert.equal((await request('/leads/'+created.body.id,'PATCH',{status:'Yangi',followUpDate:'2020-01-01',ownerId:'staff1'})).status,200);
@@ -111,7 +114,7 @@ test('three-field Meta setup discovers the page and keeps the verification token
   assert.equal(await (await api('meta/webhook?hub.mode=subscribe&hub.verify_token='+first+'&hub.challenge=42','GET')).text(),'42');
 });
 
-test('public lead triggers Telegram notifyLead and public-config never leaks secrets', async t => {
+test('website requests stay separate from manual CRM leads and notify Telegram', async t => {
   const notified = [];
   const app = express(); app.use(express.json());
   require('../crm')(app, {
@@ -138,7 +141,10 @@ test('public lead triggers Telegram notifyLead and public-config never leaks sec
   assert.equal(notified[0].workTitle, 'Hajmli harf');
   assert.equal(notified[0].source, 'Sayt · Qilingan ishlar');
 
-  const cfg = await (await fetch(`${base}/public-config`)).json();
+  assert.deepEqual((await (await fetch(base)).json()).leads, []);
+  const inbox = await (await fetch(base+'/site-requests')).json();
+  assert.equal(inbox.items[0].phone, '+998901112233');
+  const cfg = await (await fetch(base+'/public-config')).json();
   assert.ok('pixelId' in cfg && 'contacts' in cfg);
 });
 
@@ -193,16 +199,15 @@ test('portfolio CRUD and smart /go/:slug redirects', async t => {
   assert.equal(del.status, 200);
 });
 
-test('Instagram webhook, Telegram actions and CRM share the same lead', async t => {
-  const crypto = require('crypto');
-  const env = {META_INSTAGRAM_ID:'123',META_APP_SECRET:'testkey',TELEGRAM_WEBHOOK_SECRET:'secret',TELEGRAM_BOT_TOKEN:'test'};
+test('Manual leads and explicit Telegram actions share the same CRM card', async t => {
+  const env = {TELEGRAM_WEBHOOK_SECRET:'secret',TELEGRAM_BOT_TOKEN:'test'};
   for (const [k,v] of Object.entries(env)) {
     const prev = process.env[k];
     t.after(()=>{ if(prev===undefined) delete process.env[k]; else process.env[k]=prev; });
     process.env[k]=v;
   }
   const app = express(), sent = [];
-  app.use(express.json({verify:(req,res,b)=>{req.rawBody=b;}}));
+  app.use(express.json());
   const user = {id:'a',username:'Ali',phone:'998901234567',role:'manager',permissions:['crm']};
   const authRequired = (req,res,next)=>{ req.user=user; next(); };
   const crm = require('../crm')(app,{authRequired,canAccess:()=>true,getDb:()=>null,memoryAllowed:true,
@@ -219,22 +224,19 @@ test('Instagram webhook, Telegram actions and CRM share the same lead', async t 
   const api = (route,obj,method='POST')=>{
     const body=JSON.stringify(obj);
     return fetch('http://127.0.0.1:'+server.address().port+'/api/'+route,{method,body,headers:{
-      'content-type':'application/json','X-Telegram-Bot-Api-Secret-Token':'secret',
-      'x-hub-signature-256':'sha256='+crypto.createHmac('sha256','testkey').update(body||'').digest('hex')}});
+      'content-type':'application/json','X-Telegram-Bot-Api-Secret-Token':'secret'}});
   };
   const list=async()=> (await (await api('crm',undefined,'GET')).json()).leads;
   const tg=obj=>api('telegram/webhook',obj);
   const chat={id:7,type:'private'},from={id:7};
   await tg({message:{chat,from,contact:{user_id:7,phone_number:user.phone}}});
-  const event={object:'instagram',entry:[{id:'123',messaging:[{sender:{id:'42'},message:{mid:'abc',text:'Salom'}}]}]};
-  for(let i=0;i<2;i++) assert.equal((await api('crm/meta/webhook',event)).status,200);
+  assert.equal((await api('crm/leads',{name:'Ali',phone:'998901234567'})).status,201);
   const [initial]=await list();
-  assert.equal(initial.messages.length,1);
-  assert.equal(sent.filter(m=>m.reply_markup?.inline_keyboard).length,1);
-  const buttons=sent.at(-1).reply_markup.inline_keyboard;
+  assert.equal(initial.source,'Qo‘lda');
+  assert.equal(sent.filter(m=>m.reply_markup?.inline_keyboard).length,0);
   assert.equal((await api('crm/leads/'+initial.id+'/telegram-self',{accountId:'d'})).status,200);
   assert.equal(String(sent.at(-1).chat_id),'7');
-  sent.pop();
+  const buttons=sent.at(-1).reply_markup.inline_keyboard;
   const click=(button,id=7)=>tg({callback_query:{id:'1',from:{id},message:{chat:{id,type:'private'}},data:button.callback_data}});
   await click(buttons[0][1],9);
   assert.equal((await list())[0].status,'Yangi');
@@ -250,10 +252,7 @@ test('Instagram webhook, Telegram actions and CRM share the same lead', async t 
   assert.equal(scheduled.ownerId,'a');
   assert.equal(scheduled.followUpDate,'2099-12-25');
   await click(buttons[0][0]);
-  event.entry[0].changes=[{field:'comments',value:{id:'93',text:'Narxi?',from:{id:'42',username:'ali'}}}];
-  await api('crm/meta/webhook',event);
   const [updated]=await list();
-  assert.equal(updated.messages.length,2);
   assert.equal(updated.status,'Bog‘lanildi');
   assert.equal(updated.followUpDone,true);
   assert.equal(updated.history[0].via,'Telegram');
@@ -443,5 +442,42 @@ test('CRM guide is limited to verified private CRM chats', () => {
   assert.deepEqual(crmGuideChats(users,links).chats,['10']);
   const guide=crmGuideText();
   assert.ok(guide.length<4000);
-  assert.match(guide,/Instant forms/);
+  assert.match(guide,/Lid qo‘shish/);
+});
+
+test('backup sync pulls recent Meta leads once, updates the live pulse and notifies only new leads', async t => {
+  const config={META_APP_ID:'1',META_PAGE_ID:'2',META_APP_SECRET:'test',META_PAGE_TOKEN:'test',META_VERIFY_TOKEN:'test',META_GRAPH_VERSION:'v27.0'};
+  for (const [key,value] of Object.entries(config)) {
+    const old=process.env[key];
+    t.after(()=>{if(old===undefined) delete process.env[key]; else process.env[key]=old;});
+    process.env[key]=value;
+  }
+  const app=express(), alerts=[], request=fetch;
+  app.use(express.json());
+  const crm=require('../crm')(app,{authRequired:(req,res,next)=>{req.user={role:'manager'};next();},canAccess:()=>true,getDb:()=>null,memoryAllowed:true,
+    notifyLead:async l=>{alerts.push(l.id);return {sent:1,failed:0};}});
+  const server=app.listen(0,'127.0.0.1');
+  await new Promise(resolve=>server.once('listening',resolve));
+  t.after(()=>server.close());
+  const filters=[];
+  t.mock.method(global,'fetch',async url=>{
+    assert.equal(url.hostname,'graph.facebook.com');
+    if (url.pathname.endsWith('/2/leadgen_forms')) return Response.json({data:[{id:'3',status:'ACTIVE'},{id:'9',status:'ARCHIVED'}]});
+    assert.equal(url.pathname,'/v27.0/3/leads');
+    filters.push(JSON.parse(url.searchParams.get('filtering'))[0]);
+    return Response.json({data:[{id:'11',platform:'ig',campaign_id:'88',created_time:new Date().toISOString(),
+      field_data:[{name:'FULL_NAME',values:['Vali']},{name:'telefon_raqam',values:['+998901112233']}]}]});
+  });
+  const api=(route,method='GET')=>request('http://127.0.0.1:'+server.address().port+'/api/crm'+route,{method}).then(r=>r.json());
+  const before=(await api('/pulse')).at;
+  const first=await api('/sync','POST');
+  assert.deepEqual([first.configured,first.added,first.forms],[true,1,1]);
+  assert.equal(filters[0].field,'time_created');
+  assert.equal((await crm.syncRecentLeads()).added,0);
+  assert.deepEqual(alerts,['meta-11']);
+  const pulse=await api('/pulse');
+  assert.notEqual(pulse.at,before);
+  assert.equal(pulse.lastLead.id,'meta-11');
+  const {leads}=await api('');
+  assert.deepEqual([leads[0].name,leads[0].phone,leads[0].source,leads[0].channel],['Vali','+998901112233','Instagram Ads','paid']);
 });
