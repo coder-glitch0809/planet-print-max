@@ -48,8 +48,14 @@ module.exports = function registerCRM(app, { authRequired, canAccess, getDb, mem
       if (env().META_APP_ID && env().META_APP_ID !== values.META_APP_ID && (!req.body.META_APP_SECRET?.trim() || !req.body.META_PAGE_TOKEN?.trim())) fail('Yangi ilova uchun ikkala kalitni qayta kiriting.');
       values.META_GRAPH_VERSION ||= 'v27.0';
       values.META_VERIFY_TOKEN ||= crypto.randomBytes(32).toString('hex');
-      let page = await context.run(values, () => graph('me','id,name,category'));
+      let page, pageError;
+      // Sahifa tokeni bo‘lsa /me sahifani qaytaradi. Foydalanuvchi/System User tokenida
+      // "category" maydoni yo‘q va Meta 100-kodli xato beradi — bu holda sahifani /me/accounts dan olamiz.
+      try { page = await context.run(values, () => graph('me','id,name,category')); }
+      catch (e) { pageError = e; page = {}; }
       if (!page.category) {
+        try { await context.run(values, () => graph('me','id,name')); }
+        catch (e) { throw pageError || e; }
         // System User (yoki foydalanuvchi) tokeni berilgan: undan sahifa tokenini olamiz.
         // Muddatsiz System User tokenidan olingan sahifa tokeni ham muddatsiz bo‘ladi.
         const pages = (await context.run(values, () => graph('me','id,name,category,access_token',false,'/accounts'))).data || [];

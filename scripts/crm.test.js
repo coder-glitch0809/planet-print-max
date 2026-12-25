@@ -496,7 +496,7 @@ test('a never-expiring System User token is exchanged for the page token on save
   t.mock.method(global,'fetch',async(url,options)=>{
     assert.equal(url.hostname,'graph.facebook.com');
     seen.push([url.pathname,options.headers.Authorization]);
-    if (url.pathname==='/v27.0/me') return Response.json({id:'555',name:'LeadsSync'});
+    if (url.pathname==='/v27.0/me') return url.searchParams.get('fields').includes('category') ? Response.json({error:{code:100}},{status:400}) : Response.json({id:'555',name:'LeadsSync'});
     if (url.pathname==='/v27.0/me/accounts') return Response.json({data:[{id:'789',name:'Planet',category:'Print',access_token:'page-from-system-user'}]});
     if (url.pathname==='/v27.0/789') return Response.json({id:'789',name:'Planet',subscribed_apps:{data:[{id:'123',subscribed_fields:['leadgen']}]}});
     return Response.json({error:{code:100}},{status:400});
