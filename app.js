@@ -3069,6 +3069,102 @@ async function submitPublicLead(form, msgEl, nextEl, extra = {}) {
   }
 }
 
+function initLetterStudio(form) {
+  if (!form) return;
+  const text = crmEl('letterText');
+  const font = crmEl('letterFont');
+  const color = crmEl('letterColor');
+  const height = crmEl('letterHeight');
+  const area = crmEl('letterArea');
+  const place = crmEl('letterPlace');
+  const canvas = crmEl('letterPreview');
+  const message = crmEl('letterMsg');
+  const money = value => value.toLocaleString('ru-RU') + ' so‘m';
+
+  function draw() {
+    const width = canvas.clientWidth;
+    if (!width) return;
+    const h = canvas.clientHeight;
+    const scale = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = width * scale;
+    canvas.height = h * scale;
+    const ctx = canvas.getContext('2d');
+    const label = text.value.trim() || 'Planet Print';
+    canvas.setAttribute('aria-label', '3D yozuv: ' + label);
+    ctx.font = '800 100px ' + font.value;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fit = Math.min(width * 0.86 / (ctx.measureText(label).width + 12), h / 160);
+    ctx.scale(scale, scale);
+    ctx.translate(width / 2 - 4 * fit, h / 2 - 6 * fit);
+    ctx.transform(fit, -0.025 * fit, 0, fit, 0, 0);
+    ctx.shadowColor = '#000b';
+    ctx.shadowBlur = 12 * scale * fit;
+    ctx.shadowOffsetY = 8 * scale * fit;
+    for (let i = 12; i > 0; i--) {
+      ctx.fillStyle = color.value;
+      ctx.fillText(label, i * 0.65, i);
+      ctx.shadowColor = 'transparent';
+      ctx.fillStyle = 'rgba(0,0,0,' + (0.32 + i * 0.03) + ')';
+      ctx.fillText(label, i * 0.65, i);
+    }
+    ctx.fillStyle = color.value;
+    ctx.fillText(label, 0, 0);
+    const shine = ctx.createLinearGradient(0, -40, 0, 45);
+    shine.addColorStop(0, '#ffffff70');
+    shine.addColorStop(0.5, '#ffffff00');
+    shine.addColorStop(1, '#00000033');
+    ctx.fillStyle = shine;
+    ctx.fillText(label, 0, 0);
+    ctx.strokeStyle = '#ffffff66';
+    ctx.strokeText(label, 0, 0);
+  }
+
+  function update() {
+    const manual = area.value === 'other';
+    place.disabled = !manual;
+    crmEl('letterPlaceLabel').classList.toggle('hidden', !manual);
+    const count = (text.value.normalize().match(/[\p{L}\p{N}]/gu) || []).length;
+    text.setCustomValidity(count ? '' : 'Yozuvga harf yoki raqam kiriting.');
+    place.setCustomValidity(manual && !place.value.trim() ? 'Hududingizni kiriting.' : '');
+    const cm = height.valueAsNumber;
+    const rate = Number(area.selectedOptions[0]?.dataset.rate);
+    const price = Math.round(cm * count * rate);
+    height.setCustomValidity(rate && count && cm > 0 && !Number.isSafeInteger(price) ? 'Balandlik juda katta.' : '');
+    const measured = height.validity.valid && cm > 0;
+    const formula = [count + ' ta harf', measured && cm + ' sm', rate && money(rate)].filter(Boolean).join(' × ');
+    const result = manual ? 'Ro‘yxatdan o‘ting. Narxni hisoblash uchun siz bilan bog‘lanamiz.'
+      : !rate ? 'Hududni tanlang' : !count ? 'Yozuvni kiriting'
+      : !measured ? 'Balandlikni kiriting' : money(price);
+    crmEl('letterFormula').textContent = formula;
+    crmEl('letterTotal').textContent = result;
+    form.querySelector('button').textContent = manual ? 'Hisoblash uchun ro‘yxatdan o‘tish' : 'Dizayn bilan zayavka qoldirish';
+    return [
+      'Yozuv: ' + text.value.trim(),
+      'Shrift: ' + font.selectedOptions[0].text + ', rang: ' + color.value,
+      'Hudud: ' + (manual ? place.value.trim() : area.value),
+      formula + (manual ? ' — qo‘ng‘iroq qilib hisoblash kerak' : ' = ' + result)
+    ].join('\n');
+  }
+
+  form.addEventListener('input', e => {
+    message.textContent = '';
+    update();
+    if ([text, font, color].includes(e.target)) draw();
+  });
+  form.addEventListener('reset', () => queueMicrotask(() => { update(); draw(); }));
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const notes = update();
+    if (form.reportValidity()) submitPublicLead(form, message, null, { service: '3D bo‘rtma harflar', notes });
+  });
+  update();
+  new ResizeObserver(draw).observe(canvas);
+  document.fonts.ready.then(draw);
+}
+
+initLetterStudio(crmEl('letterForm'));
+
 crmEl('publicLeadForm')?.addEventListener('submit', e => {
   e.preventDefault();
   submitPublicLead(e.target, crmEl('publicLeadMsg'), crmEl('publicLeadNext'));
