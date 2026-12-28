@@ -10,6 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Anton&amp;family=Archivo+Black&amp;family=Bebas+Neue&amp;family=Caveat:wght@700&amp;family=Comfortaa:wght@700&amp;family=Lobster&amp;family=Montserrat:wght@900&amp;family=Oswald:wght@700&amp;family=Pacifico&amp;family=Playfair+Display:wght@900&amp;family=Russo+One&amp;family=Unbounded:wght@800&amp;display=swap" />
 </head>
 <body>
   <div class="shell">
@@ -55,8 +56,20 @@
               <label>Shrift
                 <select id="letterFont">
                   <option value="Inter, Arial, sans-serif">Inter</option>
+                  <option value="'Arial Black', 'Archivo Black', sans-serif" data-weight="400">Arial Black</option>
+                  <option value="Montserrat, sans-serif" data-weight="900">Montserrat</option>
+                  <option value="Anton, sans-serif" data-weight="400">Anton</option>
+                  <option value="'Bebas Neue', sans-serif" data-weight="400">Bebas Neue</option>
+                  <option value="Oswald, sans-serif" data-weight="700">Oswald</option>
+                  <option value="'Russo One', sans-serif" data-weight="400">Russo One</option>
+                  <option value="Unbounded, sans-serif">Unbounded</option>
+                  <option value="Comfortaa, sans-serif" data-weight="700">Comfortaa</option>
+                  <option value="'Playfair Display', serif" data-weight="900">Playfair Display</option>
+                  <option value="Lobster, cursive" data-weight="400">Lobster</option>
+                  <option value="Pacifico, cursive" data-weight="400">Pacifico</option>
+                  <option value="Caveat, cursive" data-weight="700">Caveat</option>
                   <option value="Georgia, serif">Georgia</option>
-                  <option value="Impact, fantasy">Impact</option>
+                  <option value="Impact, Anton, fantasy" data-weight="400">Impact</option>
                   <option value="'Courier New', monospace">Courier New</option>
                 </select>
               </label>
@@ -84,7 +97,12 @@
               </label>
             </div>
             <div class="letter-result">
-              <canvas id="letterPreview" role="img" aria-label="3D yozuv namunasi"></canvas>
+              <div class="letter-scenes" aria-label="Kattalashtirish uchun namunani bosing">
+                <button type="button" class="letter-scene" data-scene="0"><canvas></canvas><span>Do‘kon</span></button>
+                <button type="button" class="letter-scene" data-scene="1"><canvas></canvas><span>Ofis</span></button>
+                <button type="button" class="letter-scene" data-scene="2"><canvas></canvas><span>Kafe</span></button>
+                <button type="button" class="letter-scene" data-scene="3"><canvas></canvas><span>Tungi vitrina</span></button>
+              </div>
               <div aria-live="polite">
                 <span id="letterFormula"></span>
                 <strong id="letterTotal"></strong>
@@ -99,6 +117,15 @@
           <a href="/assets/privacy.html" target="_blank" rel="noopener">Maxfiylik siyosati</a>
         </form>
         <p id="letterMsg" class="msg" role="status"></p>
+        <dialog id="letterZoom" aria-labelledby="letterSceneName">
+          <div class="letter-scene"><canvas></canvas></div>
+          <div class="letter-controls">
+            <button type="button" aria-label="Oldingi namuna">←</button>
+            <strong id="letterSceneName"></strong>
+            <button type="button" aria-label="Keyingi namuna">→</button>
+            <button type="button" class="ghost">Yopish</button>
+          </div>
+        </dialog>
       </section>
 
       <section id="servicesSection" class="pub-section">

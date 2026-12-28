@@ -3077,11 +3077,15 @@ function initLetterStudio(form) {
   const height = crmEl('letterHeight');
   const area = crmEl('letterArea');
   const place = crmEl('letterPlace');
-  const canvas = crmEl('letterPreview');
+  const scenes = [...form.querySelectorAll('.letter-scene')];
+  const zoom = crmEl('letterZoom');
+  const largeScene = zoom.querySelector('.letter-scene');
+  const submit = form.querySelector('button[type="submit"]');
   const message = crmEl('letterMsg');
   const money = value => value.toLocaleString('ru-RU') + ' so‘m';
 
-  function draw() {
+  function drawScene(scene) {
+    const canvas = scene.querySelector('canvas');
     const width = canvas.clientWidth;
     if (!width) return;
     const h = canvas.clientHeight;
@@ -3090,17 +3094,20 @@ function initLetterStudio(form) {
     canvas.height = h * scale;
     const ctx = canvas.getContext('2d');
     const label = text.value.trim() || 'Planet Print';
-    canvas.setAttribute('aria-label', '3D yozuv: ' + label);
-    ctx.font = '800 100px ' + font.value;
+    ctx.font = (font.selectedOptions[0].dataset.weight || 800) + ' 100px ' + font.value;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const fit = Math.min(width * 0.86 / (ctx.measureText(label).width + 12), h / 160);
+    const metrics = ctx.measureText(label);
+    const fit = Math.min(width * 0.88 / (metrics.width + 18),
+      h * 0.29 / (metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent + 12));
     ctx.scale(scale, scale);
-    ctx.translate(width / 2 - 4 * fit, h / 2 - 6 * fit);
-    ctx.transform(fit, -0.025 * fit, 0, fit, 0, 0);
+    const center = scene.dataset.scene < 2 ? 0.42 : 0.35;
+    ctx.translate(width / 2 - 4 * fit, h * center);
+    ctx.scale(fit, fit);
+    ctx.translate(0, (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent - 12) / 2);
     ctx.shadowColor = '#000b';
-    ctx.shadowBlur = 12 * scale * fit;
-    ctx.shadowOffsetY = 8 * scale * fit;
+    ctx.shadowBlur = Math.max(2, 12 * scale * fit);
+    ctx.shadowOffsetY = Math.max(1, 8 * scale * fit);
     for (let i = 12; i > 0; i--) {
       ctx.fillStyle = color.value;
       ctx.fillText(label, i * 0.65, i);
@@ -3108,8 +3115,13 @@ function initLetterStudio(form) {
       ctx.fillStyle = 'rgba(0,0,0,' + (0.32 + i * 0.03) + ')';
       ctx.fillText(label, i * 0.65, i);
     }
+    if (scene.dataset.scene === '3') {
+      ctx.shadowColor = color.value;
+      ctx.shadowBlur = 20 * scale * fit;
+    }
     ctx.fillStyle = color.value;
     ctx.fillText(label, 0, 0);
+    ctx.shadowColor = 'transparent';
     const shine = ctx.createLinearGradient(0, -40, 0, 45);
     shine.addColorStop(0, '#ffffff70');
     shine.addColorStop(0.5, '#ffffff00');
@@ -3119,6 +3131,27 @@ function initLetterStudio(form) {
     ctx.strokeStyle = '#ffffff66';
     ctx.strokeText(label, 0, 0);
   }
+
+  function draw() {
+    scenes.forEach(drawScene);
+    if (zoom.open) drawScene(largeScene);
+  }
+
+  function showScene(index) {
+    const scene = scenes[(index + scenes.length) % scenes.length];
+    largeScene.dataset.scene = scene.dataset.scene;
+    crmEl('letterSceneName').textContent = scene.querySelector('span').textContent;
+    if (!zoom.open) zoom.showModal();
+    drawScene(largeScene);
+  }
+  scenes.forEach((scene, index) => {
+    scene.setAttribute('aria-label', scene.textContent + ' — kattalashtirish');
+    scene.addEventListener('click', () => showScene(index));
+  });
+  const [prev, next, close] = zoom.querySelectorAll('button');
+  prev.onclick = () => showScene(Number(largeScene.dataset.scene) - 1);
+  next.onclick = () => showScene(Number(largeScene.dataset.scene) + 1);
+  close.onclick = () => zoom.close();
 
   function update() {
     const manual = area.value === 'other';
@@ -3138,7 +3171,7 @@ function initLetterStudio(form) {
       : !measured ? 'Balandlikni kiriting' : money(price);
     crmEl('letterFormula').textContent = formula;
     crmEl('letterTotal').textContent = result;
-    form.querySelector('button').textContent = manual ? 'Hisoblash uchun ro‘yxatdan o‘tish' : 'Dizayn bilan zayavka qoldirish';
+    submit.textContent = manual ? 'Hisoblash uchun ro‘yxatdan o‘tish' : 'Dizayn bilan zayavka qoldirish';
     return [
       'Yozuv: ' + text.value.trim(),
       'Shrift: ' + font.selectedOptions[0].text + ', rang: ' + color.value,
@@ -3159,7 +3192,10 @@ function initLetterStudio(form) {
     if (form.reportValidity()) submitPublicLead(form, message, null, { service: '3D bo‘rtma harflar', notes });
   });
   update();
-  new ResizeObserver(draw).observe(canvas);
+  const observer = new ResizeObserver(draw);
+  observer.observe(scenes[0]);
+  observer.observe(largeScene);
+  document.fonts.addEventListener('loadingdone', draw);
   document.fonts.ready.then(draw);
 }
 
